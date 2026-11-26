@@ -10,115 +10,90 @@
   html,body{ width:1920px; height:1080px; overflow:hidden; background:#000; color:#fff; }
   .stage{ position:relative; width:1920px; height:1080px; }
   .bg{ position:absolute; inset:0; background:
-      radial-gradient(1500px 820px at 74% -10%, rgba(66,86,124,.28), transparent 62%),
-      linear-gradient(180deg,#0b0d12 0%, #050608 55%, #000 100%); }
+      radial-gradient(1500px 1000px at 88% 42%, rgba(60,86,140,.34), transparent 60%),
+      radial-gradient(900px 700px at 4% 80%, rgba(120,70,120,.12), transparent 60%),
+      linear-gradient(180deg,#07090e 0%, #04050a 60%, #000 100%); }
 
-  /* top bar: icon + name left, clock right */
-  .topbar{ position:absolute; top:40px; left:90px; right:90px; display:flex; justify-content:space-between; align-items:center; z-index:6; }
-  .brand{ display:flex; align-items:center; gap:16px; }
-  .brand img{ width:40px; height:40px; image-rendering:auto; }
-  .brand .nm{ font-size:26px; font-weight:700; letter-spacing:.3px; }
-  .brand .nm b{ font-weight:800; } .brand .nm span{ color:#8fb0ff; font-weight:600; }
-  .clock{ text-align:right; }
-  .clock .t{ font-size:30px; font-weight:600; letter-spacing:.5px; line-height:1; }
-  .clock .d{ font-size:14px; font-weight:500; color:#8b93a3; margin-top:5px; }
+  /* top corners */
+  .logo{ position:absolute; top:48px; left:70px; z-index:6; display:flex; align-items:center; gap:13px; }
+  .logo img{ width:34px; height:34px; opacity:.95; }
+  .logo .nm{ font-size:21px; font-weight:700; } .logo .nm span{ color:#8fb0ff; }
+  .clock{ position:absolute; top:50px; right:74px; z-index:6; font-size:30px; font-weight:500; color:#eef1f6; letter-spacing:.5px; }
 
-  /* hero */
-  .hero{ position:absolute; top:104px; left:90px; right:90px; height:352px; border-radius:26px; overflow:hidden;
-         box-shadow:0 26px 70px rgba(0,0,0,.6); }
-  .hero .img{ position:absolute; inset:0; background:
-      linear-gradient(90deg, rgba(8,10,16,.92) 0%, rgba(8,10,16,.5) 36%, rgba(8,10,16,0) 70%),
-      linear-gradient(0deg, rgba(8,10,16,.9) 0%, rgba(8,10,16,0) 44%),
-      radial-gradient(1200px 680px at 80% 24%, #3c5c88, #1b2740 56%, #0c1220 100%); }
-  .hero .content{ position:absolute; left:60px; bottom:48px; max-width:760px; }
-  .hero .kick{ font-size:14px; font-weight:600; letter-spacing:2.5px; text-transform:uppercase; color:#9fb3df; margin-bottom:14px; }
-  .hero h1{ font-size:64px; font-weight:800; letter-spacing:-1.8px; line-height:.95; }
-  .hero .play{ margin-top:26px; display:inline-flex; align-items:center; gap:12px; font-size:19px; font-weight:700;
-               padding:15px 36px; border-radius:999px; background:#fff; color:#0a0f1d; }
+  /* LEFT featured */
+  .feature{ position:absolute; left:120px; top:300px; width:620px; z-index:5; }
+  .kick{ font-size:17px; font-weight:700; letter-spacing:3px; color:#e7b24a; text-transform:uppercase; margin-bottom:22px; }
+  .feature h1{ font-size:92px; font-weight:800; letter-spacing:-2.5px; line-height:.92; }
+  .genre{ font-size:26px; font-weight:600; color:#e9edf3; margin-top:30px; }
+  .left{ font-size:24px; font-weight:500; color:#aeb6c4; margin-top:8px; }
+  .prog{ margin-top:26px; width:300px; height:5px; border-radius:3px; background:rgba(255,255,255,.18); }
+  .prog i{ display:block; height:100%; width:30%; border-radius:3px; background:#e7b24a; }
 
-  /* rows */
-  .rows{ position:absolute; left:90px; right:0; top:492px; z-index:4; }
-  .row{ margin-bottom:26px; }
-  .rowhead{ font-size:22px; font-weight:700; letter-spacing:-.2px; color:#eef1f6; margin-bottom:16px; }
+  /* RIGHT continue-watching posters */
+  .cw{ position:absolute; right:70px; top:296px; z-index:5; }
+  .cwlabel{ font-size:21px; font-weight:600; color:#d6dbe4; margin-bottom:22px; margin-left:4px; }
   .track{ display:flex; gap:24px; }
+  .poster{ position:relative; width:198px; height:297px; border-radius:16px; overflow:hidden; background:#11151d;
+           box-shadow:0 18px 44px rgba(0,0,0,.55); transition:transform .18s; }
+  .poster .art{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  .poster .ttl{ font-size:22px; font-weight:800; text-align:center; padding:0 14px; text-shadow:0 2px 10px rgba(0,0,0,.7); opacity:.92; }
+  .poster .bar{ position:absolute; left:0; right:0; bottom:0; height:4px; background:rgba(255,255,255,.25); }
+  .poster .bar i{ display:block; height:100%; background:#e7b24a; }
+  .card{ flex:0 0 198px; }
+  .card.focused .poster{ transform:scale(1.05); box-shadow:0 24px 60px rgba(0,0,0,.65), 0 0 0 4px #e7b24a; }
 
-  .tile{ position:relative; width:272px; flex:0 0 272px; }
-  .thumb{ position:relative; width:272px; height:153px; border-radius:15px; overflow:hidden;
-          background:#11151d; box-shadow:0 14px 36px rgba(0,0,0,.5); transition:transform .18s, box-shadow .18s; }
-  .thumb .art{ position:absolute; inset:0; }
-  .thumb .cap{ position:absolute; left:0; right:0; bottom:0; padding:28px 16px 12px; font-size:17px; font-weight:700;
-               background:linear-gradient(0deg,rgba(0,0,0,.85),transparent); opacity:0; transition:opacity .18s; }
-  .thumb .bar{ position:absolute; left:0; right:0; bottom:0; height:4px; background:rgba(255,255,255,.22); }
-  .thumb .bar i{ display:block; height:100%; background:#fff; }
-  .tile.focused .thumb{ transform:scale(1.07); box-shadow:0 22px 56px rgba(0,0,0,.65), 0 0 0 4px #fff; }
-  .tile.focused .cap{ opacity:1; }
-
-  .apps .track{ gap:28px; }
-  .app{ position:relative; width:104px; flex:0 0 104px; }
-  .app .ic{ width:104px; height:104px; border-radius:24px; display:flex; align-items:center; justify-content:center;
-            font-size:36px; font-weight:800; color:#fff; box-shadow:0 12px 30px rgba(0,0,0,.5); transition:transform .18s, box-shadow .18s; }
-  .app .cap{ position:absolute; left:-10px; right:-10px; top:116px; text-align:center; font-size:15px; font-weight:600; color:#cdd4e0; opacity:0; transition:opacity .18s; }
-  .app.focused .ic{ transform:scale(1.09); box-shadow:0 18px 44px rgba(0,0,0,.6), 0 0 0 4px #fff; }
-  .app.focused .cap{ opacity:1; }
+  /* BOTTOM app dock */
+  .dock{ position:absolute; left:50%; transform:translateX(-50%); bottom:86px; z-index:6; display:flex; align-items:center; gap:22px; }
+  .group{ display:flex; align-items:center; gap:20px; padding:16px 22px; border-radius:26px;
+          background:rgba(255,255,255,.055); border:1px solid rgba(255,255,255,.08); backdrop-filter:blur(26px); }
+  .ic{ width:72px; height:72px; border-radius:20px; display:flex; align-items:center; justify-content:center;
+       font-size:30px; font-weight:800; color:#fff; box-shadow:0 8px 22px rgba(0,0,0,.4); }
+  .ic.sel{ box-shadow:0 10px 26px rgba(0,0,0,.45), 0 0 0 3px #fff; }
 </style>
 </head>
 <body>
 <div class="stage">
   <div class="bg"></div>
 
-  <div class="topbar">
-    <div class="brand">
-      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAAACXBIWXMAAAAAAAAAAQCEeRdzAAAABGNJQ1ABBAABk7gAvQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAABGdBTUEAALGPC/xhBQAAAaVJREFUeJzNlUsohFEUxz95LBQNRSSyVZQiK2RnoVlYeJSSlCJsbJCdPFbYSLGUjZ2VBYkoJaUUMXlMjTyaDTOJPPJzPmK+e2eGO1Gc/+br65zfPeeee8+1XNbP9MPw3wBgkcYstzwQJCAKckAHKVhm+vioZg2neekjIxaArRo2FMgVI+TFArBVy5YCuWGSglgAFnE0sqNA7mWPSs0BthJoZk+BPLNAlTnAVhJtHKLaCm7J0BBgK5kuTjTIFk0CNwTYSqEHnwbZC52U7wG2XPRzoUG89JJjCngvZ4wXDbKGyxxQyabW3BHJzDCDdKa01ZcpNt+DOqnXaee0mnchj3kl+IVpMp0eX4e341fCt8NPY/TgQqlTtZlIfpGDExiQEaObj3ozQLmkGs3Gif8akMqE3LyQPTJKtww65+HJjw5w41HWW6fs7X8Bq46/l+IXAZAtY8NpfjoVeB93jmYO6oAW7bLMkRu2NyXKuFsk6wNQxJISvC/jNXJ3Ehni6dPvTGa5ZQ/0TU7lLfCIjjhmWO5d9NNhUcGuFBOQEq8lruEfPG1/DngFA3wwzFoQoqMAAAAASUVORK5CYII=" alt="logo">
-      <div class="nm"><b>Lumen</b><span>TV</span></div>
-    </div>
-    <div class="clock"><div class="t">21:58</div><div class="d">Thursday, 26 November</div></div>
+  <div class="logo">
+    <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAAACXBIWXMAAAAAAAAAAQCEeRdzAAAABGNJQ1ABBAABk7gAvQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAABGdBTUEAALGPC/xhBQAAAaVJREFUeJzNlUsohFEUxz95LBQNRSSyVZQiK2RnoVlYeJSSlCJsbJCdPFbYSLGUjZ2VBYkoJaUUMXlMjTyaDTOJPPJzPmK+e2eGO1Gc/+br65zfPeeee8+1XNbP9MPw3wBgkcYstzwQJCAKckAHKVhm+vioZg2neekjIxaArRo2FMgVI+TFArBVy5YCuWGSglgAFnE0sqNA7mWPSs0BthJoZk+BPLNAlTnAVhJtHKLaCm7J0BBgK5kuTjTIFk0CNwTYSqEHnwbZC52U7wG2XPRzoUG89JJjCngvZ4wXDbKGyxxQyabW3BHJzDCDdKa01ZcpNt+DOqnXaee0mnchj3kl+IVpMp0eX4e341fCt8NPY/TgQqlTtZlIfpGDExiQEaObj3ozQLmkGs3Gif8akMqE3LyQPTJKtww65+HJjw5w41HWW6fs7X8Bq46/l+IXAZAtY8NpfjoVeB93jmYO6oAW7bLMkRu2NyXKuFsk6wNQxJISvC/jNXJ3Ehni6dPvTGa5ZQ/0TU7lLfCIjjhmWO5d9NNhUcGuFBOQEq8lruEfPG1/DngFA3wwzFoQoqMAAAAASUVORK5CYII=" alt="logo">
+    <div class="nm">Lumen<span>TV</span></div>
+  </div>
+  <div class="clock">15:33</div>
+
+  <!-- LEFT featured -->
+  <div class="feature">
+    <div class="kick">Film · 1995</div>
+    <h1>Toy Story</h1>
+    <div class="genre">Family</div>
+    <div class="left">58 min left</div>
+    <div class="prog"><i></i></div>
   </div>
 
-  <!-- HERO -->
-  <div class="hero">
-    <div class="img"></div>
-    <div class="content">
-      <div class="kick">Continue Watching · Jellyfin</div>
-      <h1>Dune: Part Two</h1>
-      <div class="play">▶  Resume · 47 min left</div>
+  <!-- RIGHT continue watching -->
+  <div class="cw">
+    <div class="cwlabel">Continue watching</div>
+    <div class="track">
+      <div class="card focused"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#2a6fb0,#123a63)"><div class="ttl">Toy Story</div></div><div class="bar"><i style="width:30%"></i></div></div></div>
+      <div class="card"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#8a6d2f,#3c2e12)"><div class="ttl">Malcolm in the Middle</div></div><div class="bar"><i style="width:62%"></i></div></div></div>
+      <div class="card"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#1f2937,#060a12)"><div class="ttl">Bourne Supremacy</div></div><div class="bar"><i style="width:18%"></i></div></div></div>
+      <div class="card"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#374151,#0b0f16)"><div class="ttl">Jason Bourne</div></div><div class="bar"><i style="width:45%"></i></div></div></div>
     </div>
   </div>
 
-  <!-- ROWS -->
-  <div class="rows">
-    <div class="row">
-      <div class="rowhead">Continue Watching</div>
-      <div class="track">
-        <div class="tile focused">
-          <div class="thumb"><div class="art" style="background:linear-gradient(135deg,#c2410c,#7c2d12)"></div><div class="cap">Dune: Part Two</div><div class="bar"><i style="width:28%"></i></div></div>
-        </div>
-        <div class="tile"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#0f766e,#0b3b36)"></div><div class="cap">Severance</div><div class="bar"><i style="width:63%"></i></div></div></div>
-        <div class="tile"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#6d28d9,#3b0f73)"></div><div class="cap">Shōgun</div><div class="bar"><i style="width:80%"></i></div></div></div>
-        <div class="tile"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#1d4ed8,#15306b)"></div><div class="cap">Oppenheimer</div><div class="bar"><i style="width:45%"></i></div></div></div>
-      </div>
+  <!-- BOTTOM dock -->
+  <div class="dock">
+    <div class="group">
+      <div class="ic" style="background:#fff;color:#ff0000">▶</div>
+      <div class="ic" style="background:linear-gradient(135deg,#e5a00d,#b8790a)">P</div>
+      <div class="ic" style="background:linear-gradient(135deg,#ab5dff,#7a24d6)">J</div>
+      <div class="ic sel" style="background:linear-gradient(135deg,#00b3ff,#005bea)">w</div>
+      <div class="ic" style="background:#1DB954">♫</div>
+      <div class="ic" style="background:#e50914">N</div>
     </div>
-
-    <div class="row">
-      <div class="rowhead">Recently Added</div>
-      <div class="track">
-        <div class="tile"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#475569,#1e293b)"></div><div class="cap">The Penguin</div></div></div>
-        <div class="tile"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#991b1b,#500f0f)"></div><div class="cap">Furiosa</div></div></div>
-        <div class="tile"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#15803d,#06401f)"></div><div class="cap">Fallout</div></div></div>
-        <div class="tile"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#b45309,#5c2a06)"></div><div class="cap">Civil War</div></div></div>
-      </div>
-    </div>
-
-    <div class="row apps">
-      <div class="rowhead">Apps</div>
-      <div class="track">
-        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#00b3ff,#005bea)">w</div><div class="cap">waipu.tv</div></div>
-        <div class="app focused"><div class="ic" style="background:linear-gradient(135deg,#e5a00d,#b8790a)">▶</div><div class="cap">Plex</div></div>
-        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#ab5dff,#7a24d6)">J</div><div class="cap">Jellyfin</div></div>
-        <div class="app"><div class="ic" style="background:#000;border:1px solid #1f2430">N</div><div class="cap">Netflix</div></div>
-        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#ff0000,#b80000)">▶</div><div class="cap">YouTube</div></div>
-        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#1a2a6c,#0b1744)">D+</div><div class="cap">Disney+</div></div>
-        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#00a8e1,#006d99)">p</div><div class="cap">Prime</div></div>
-      </div>
+    <div class="group">
+      <div class="ic" style="background:rgba(255,255,255,.14);font-size:24px">▦</div>
+      <div class="ic" style="background:rgba(255,255,255,.14);font-size:26px">⚙</div>
     </div>
   </div>
 </div>
