@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>RibiTV Dashboard — Mock</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; font-family:'Inter',-apple-system,sans-serif; }
+  :root{ --accent:#6ea8fe; --accent2:#b89dff; --glass:rgba(255,255,255,0.07); --glass-brd:rgba(255,255,255,0.12); }
+  html,body{ width:1920px; height:1080px; overflow:hidden; background:#05070d; color:#fff; }
+  .stage{ position:relative; width:1920px; height:1080px; display:flex; flex-direction:column; }
+
+  /* backdrop */
+  .backdrop{ position:absolute; inset:0; z-index:0;
+    background:
+      radial-gradient(1200px 760px at 80% -12%, rgba(110,168,254,.34), transparent 60%),
+      radial-gradient(900px 620px at 6% 6%, rgba(184,157,255,.20), transparent 55%),
+      linear-gradient(120deg,#3a1d5e 0%, #16213e 40%, #0a0f1d 72%, #05070d 100%); }
+  .backdrop::after{ content:""; position:absolute; top:0; right:0; width:58%; height:66%;
+    background:
+      linear-gradient(90deg,#05070d 0%, rgba(5,7,13,.55) 24%, rgba(5,7,13,0) 58%),
+      linear-gradient(0deg,#05070d 0%, rgba(5,7,13,0) 50%),
+      radial-gradient(880px 520px at 72% 14%, #2b4a7a, #16233f 60%, #0a1324 100%); opacity:.85; }
+  .grain{ position:absolute; inset:0; opacity:.045; z-index:1;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  /* top bar */
+  .topbar{ position:relative; z-index:5; display:flex; justify-content:space-between; align-items:flex-start; padding:44px 72px 0; }
+  .time{ font-size:82px; font-weight:800; letter-spacing:-3px; line-height:.9;
+         background:linear-gradient(180deg,#fff,#c9d6ff); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .date{ font-size:22px; font-weight:500; color:#9fb3df; margin-top:12px; letter-spacing:.3px; }
+  .topright{ display:flex; align-items:center; gap:16px; margin-top:8px; }
+  .weather{ display:flex; align-items:center; gap:14px; padding:12px 20px; border-radius:18px;
+            background:var(--glass); border:1px solid var(--glass-brd); backdrop-filter:blur(18px); }
+  .weather .t{ font-size:28px; font-weight:700; } .weather .c{ font-size:15px; color:#9fb3df; }
+  .pill{ width:50px; height:50px; border-radius:15px; background:var(--glass); border:1px solid var(--glass-brd);
+         backdrop-filter:blur(18px); display:flex; align-items:center; justify-content:center; font-size:22px; }
+
+  /* hero */
+  .hero{ position:relative; z-index:4; padding:26px 72px 0; }
+  .badge{ display:inline-flex; align-items:center; gap:9px; font-size:13px; font-weight:700; letter-spacing:2px;
+          text-transform:uppercase; color:#cfe0ff; padding:6px 14px; border-radius:999px;
+          background:rgba(110,168,254,.16); border:1px solid rgba(110,168,254,.35); }
+  .hero h1{ font-size:50px; font-weight:800; letter-spacing:-1.5px; margin:14px 0 10px; line-height:1; }
+  .hero .meta{ display:flex; gap:13px; align-items:center; color:#9fb3df; font-size:17px; font-weight:500; margin-bottom:0; }
+  .hero .meta .tag{ padding:4px 11px; border-radius:8px; background:var(--glass); border:1px solid var(--glass-brd); font-size:14px; }
+  .cta{ margin-top:18px; display:flex; gap:14px; }
+  .btn{ display:flex; align-items:center; gap:11px; font-size:17px; font-weight:700; padding:13px 28px; border-radius:14px; }
+  .btn.play{ background:linear-gradient(180deg,#eaf1ff,#cdddff); color:#0a1430; box-shadow:0 10px 40px rgba(146,182,255,.35); border:1px solid #fff; }
+  .btn.ghost{ background:var(--glass); border:1px solid var(--glass-brd); backdrop-filter:blur(18px); color:#fff; }
+
+  /* rows */
+  .rows{ position:relative; z-index:4; margin-top:auto; padding:0 0 26px 72px; }
+  .row{ margin-bottom:20px; }
+  .row h2{ font-size:20px; font-weight:700; margin-bottom:14px; display:flex; align-items:center; gap:11px; color:#eaf0ff; }
+  .row h2 .src{ font-size:11px; font-weight:800; letter-spacing:1px; color:#0a1430; padding:3px 9px; border-radius:6px; }
+  .src.plex{ background:#e5a00d; } .src.jelly{ background:#ab5dff; color:#fff; }
+  .track{ display:flex; gap:20px; }
+
+  .cardw{ width:280px; flex:0 0 280px; }
+  .thumb{ position:relative; width:280px; height:158px; border-radius:15px; overflow:hidden;
+          border:1px solid var(--glass-brd); box-shadow:0 14px 40px rgba(0,0,0,.5); }
+  .thumb .art{ position:absolute; inset:0; } .thumb .scrim{ position:absolute; inset:0; background:linear-gradient(0deg,rgba(0,0,0,.78),transparent 55%); }
+  .thumb .play{ position:absolute; left:13px; bottom:30px; width:36px; height:36px; border-radius:50%;
+                background:rgba(255,255,255,.92); color:#0a1430; display:flex; align-items:center; justify-content:center; font-size:14px; }
+  .thumb .lbl{ position:absolute; left:58px; bottom:33px; right:13px; } .thumb .lbl .ep{ font-size:13px; color:#dfe9ff; font-weight:500; }
+  .progress{ position:absolute; left:0; right:0; bottom:0; height:5px; background:rgba(255,255,255,.18); }
+  .progress i{ display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+  .cardw .t{ font-size:16px; font-weight:600; margin-top:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cardw .s{ font-size:13px; color:#8ea0c4; margin-top:3px; }
+
+  .cardp{ width:140px; flex:0 0 140px; }
+  .poster{ width:140px; height:196px; border-radius:13px; overflow:hidden; position:relative;
+           border:1px solid var(--glass-brd); box-shadow:0 12px 34px rgba(0,0,0,.5); }
+  .poster .art{ position:absolute; inset:0; display:flex; align-items:flex-end; padding:11px; }
+  .poster .new{ position:absolute; top:9px; right:9px; font-size:10px; font-weight:800; padding:3px 7px; border-radius:6px; background:#ff5d73; }
+  .poster .pt{ font-size:14px; font-weight:700; text-shadow:0 2px 8px rgba(0,0,0,.85); }
+  .cardp .t{ font-size:14px; font-weight:600; margin-top:9px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cardp .s{ font-size:12px; color:#8ea0c4; margin-top:2px; }
+
+  .app{ width:124px; flex:0 0 124px; display:flex; flex-direction:column; align-items:center; gap:11px; }
+  .app .ic{ width:124px; height:74px; border-radius:17px; display:flex; align-items:center; justify-content:center;
+            font-size:27px; font-weight:800; color:#fff; border:1px solid var(--glass-brd); box-shadow:0 10px 30px rgba(0,0,0,.45); }
+  .app .nm{ font-size:13px; color:#c4cfe6; }
+
+  .cardw.focused .thumb{ outline:3px solid #fff; outline-offset:4px; }
+  .cardw.focused{ transform:translateY(-6px); }
+
+  .hint{ position:absolute; bottom:12px; right:40px; font-size:12px; color:#58688a; z-index:6; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="backdrop"></div>
+  <div class="grain"></div>
+
+  <div class="topbar">
+    <div>
+      <div class="time">21:58</div>
+      <div class="date">Thursday, 26 November · Week 48</div>
+    </div>
+    <div class="topright">
+      <div class="weather"><div style="font-size:28px">⛅</div><div><div class="t">4°</div><div class="c">Berlin · Cloudy</div></div></div>
+      <div class="pill">🔍</div><div class="pill">⚙️</div>
+      <div class="pill" style="background:linear-gradient(135deg,#6ea8fe,#b89dff);border:none;font-weight:800">R</div>
+    </div>
+  </div>
+
+  <div class="hero">
+    <span class="badge">● Continue Watching · Jellyfin</span>
+    <h1>Dune: Part Two</h1>
+    <div class="meta"><span class="tag">2024</span><span>2h 46m</span><span class="tag">4K HDR</span><span>★ 8.5</span><span>47 min left</span></div>
+    <div class="cta"><div class="btn play">▶  Resume</div><div class="btn ghost">＋  My List</div></div>
+  </div>
+
+  <div class="rows">
+    <div class="row">
+      <h2>Continue Watching <span class="src jelly">JELLYFIN</span></h2>
+      <div class="track">
+        <div class="cardw focused"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#c2410c,#7c2d12)"></div><div class="scrim"></div><div class="play">▶</div><div class="lbl"><div class="ep">1h 59m left</div></div><div class="progress"><i style="width:28%"></i></div></div><div class="t">Dune: Part Two</div><div class="s">Movie · 4K HDR</div></div>
+        <div class="cardw"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#0f766e,#134e4a)"></div><div class="scrim"></div><div class="play">▶</div><div class="lbl"><div class="ep">S2:E4 · 22m left</div></div><div class="progress"><i style="width:63%"></i></div></div><div class="t">Severance</div><div class="s">TV · S2 E4</div></div>
+        <div class="cardw"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#7e22ce,#4c1d95)"></div><div class="scrim"></div><div class="play">▶</div><div class="lbl"><div class="ep">S1:E7 · 14m left</div></div><div class="progress"><i style="width:80%"></i></div></div><div class="t">Shōgun</div><div class="s">TV · S1 E7</div></div>
+        <div class="cardw"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#1d4ed8,#1e3a8a)"></div><div class="scrim"></div><div class="play">▶</div><div class="lbl"><div class="ep">38m left</div></div><div class="progress"><i style="width:45%"></i></div></div><div class="t">Oppenheimer</div><div class="s">Movie · 4K</div></div>
+        <div class="cardw"><div class="thumb"><div class="art" style="background:linear-gradient(135deg,#be123c,#881337)"></div><div class="scrim"></div><div class="play">▶</div><div class="lbl"><div class="ep">S1:E2 · 31m left</div></div><div class="progress"><i style="width:18%"></i></div></div><div class="t">The Bear</div><div class="s">TV · S1 E2</div></div>
+      </div>
+    </div>
+
+    <div class="row">
+      <h2>Recently Added <span class="src plex">PLEX</span></h2>
+      <div class="track">
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#334155,#0f172a)"><div class="pt">The Penguin</div></div><div class="new">NEW</div></div><div class="t">The Penguin</div><div class="s">Series · 2024</div></div>
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#7f1d1d,#450a0a)"><div class="pt">Furiosa</div></div><div class="new">NEW</div></div><div class="t">Furiosa</div><div class="s">Movie · 2024</div></div>
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#166534,#052e16)"><div class="pt">Fallout</div></div></div><div class="t">Fallout</div><div class="s">Series · 2024</div></div>
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#9a3412,#431407)"><div class="pt">Civil War</div></div></div><div class="t">Civil War</div><div class="s">Movie · 2024</div></div>
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#1e40af,#172554)"><div class="pt">3 Body Problem</div></div></div><div class="t">3 Body Problem</div><div class="s">Series</div></div>
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#6b21a8,#3b0764)"><div class="pt">Ripley</div></div></div><div class="t">Ripley</div><div class="s">Series</div></div>
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#0369a1,#082f49)"><div class="pt">Challengers</div></div></div><div class="t">Challengers</div><div class="s">Movie</div></div>
+        <div class="cardp"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#854d0e,#422006)"><div class="pt">Kingdom</div></div></div><div class="t">Kingdom</div><div class="s">Movie</div></div>
+      </div>
+    </div>
+
+    <div class="row apps">
+      <h2>Your Apps</h2>
+      <div class="track">
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#00b3ff,#005bea)">w</div><div class="nm">waipu.tv</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#e5a00d,#b8790a)">▶</div><div class="nm">Plex</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#ab5dff,#7a24d6)">J</div><div class="nm">Jellyfin</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#e50914,#8a060d)">N</div><div class="nm">Netflix</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#ff0000,#b80000)">▶</div><div class="nm">YouTube</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#1ce783,#0f9e58)">D+</div><div class="nm">Disney+</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#00a8e1,#006d99)">p</div><div class="nm">Prime</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#333,#000)">tv</div><div class="nm">Apple TV</div></div>
+        <div class="app"><div class="ic" style="background:linear-gradient(135deg,#444,#222);font-size:20px">▦</div><div class="nm">All apps</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hint">RibiTV · dark-glass cinematic · mock v2</div>
+</div>
+</body>
+</html>
