@@ -7,6 +7,17 @@ import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.Canvas
@@ -154,6 +167,8 @@ private fun Dashboard() {
 
     var ambient by remember { mutableStateOf(DEFAULT_AMBIENT) }
     var heroItem by remember { mutableStateOf<MediaItem?>(null) }
+    var heroIndex by remember { mutableStateOf(0) }
+    var slideDir by remember { mutableStateOf(1) } // 1 = moved right, -1 = moved left
     val hero = heroItem ?: media.firstOrNull()
     val firstPoster = remember { FocusRequester() }
     LaunchedEffect(media) { if (media.isNotEmpty()) runCatching { firstPoster.requestFocus() } }
@@ -195,9 +210,14 @@ private fun Dashboard() {
             Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(start = 40.dp, end = 32.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Feature(hero, Modifier.width(300.dp))
+            Feature(hero, slideDir, Modifier.width(300.dp).height(176.dp))
             Spacer(Modifier.weight(1f))
-            Rail(media, firstPoster) { item -> ambient = item.color; heroItem = item }
+            Rail(media, firstPoster) { index, item ->
+                slideDir = if (index >= heroIndex) 1 else -1
+                heroIndex = index
+                ambient = item.color
+                heroItem = item
+            }
         }
 
         Dock(
@@ -211,39 +231,60 @@ private fun Dashboard() {
 }
 
 @Composable
-private fun Feature(item: MediaItem?, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        if (item != null) {
-            Txt(item.source.uppercase(), Color(0xFF8FB9FF), 11.sp, FontWeight.Bold)
-            Spacer(Modifier.height(5.dp))
-            Txt(item.title, Color.White, 42.sp, FontWeight.ExtraBold)
-            Spacer(Modifier.height(10.dp))
-            Txt(listOfNotNull(item.year, item.subtitle).joinToString(" · "), Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
-            Spacer(Modifier.height(14.dp))
-            Box(Modifier.width(150.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(0.18f))) {
-                Box(
-                    Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(4.dp).clip(RoundedCornerShape(2.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFFCFE0FF), Color(0xFF7FA6FF)))),
-                )
+private fun Feature(item: MediaItem?, direction: Int, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        targetState = item,
+        modifier = modifier,
+        contentAlignment = Alignment.CenterStart,
+        contentKey = { it?.id },
+        transitionSpec = {
+            // direction >= 0 (moved right): new rises from below, old lifts to top.
+            // direction < 0 (moved left): flipped — new drops from above, old sinks down.
+            val d = if (direction >= 0) 1 else -1
+            (slideInVertically(tween(230)) { h -> d * h / 2 } + fadeIn(tween(190))) togetherWith
+                (slideOutVertically(tween(170)) { h -> -d * h / 2 } + fadeOut(tween(130))) using
+                SizeTransform(clip = false)
+        },
+        label = "hero",
+    ) { state ->
+        Column {
+            if (state != null) {
+                Txt(state.source.uppercase(), Color(0xFF8FB9FF), 11.sp, FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Txt(state.title, Color.White, 42.sp, FontWeight.ExtraBold)
+                Spacer(Modifier.height(10.dp))
+                Txt(listOfNotNull(state.year, state.subtitle).joinToString(" · "), Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.width(150.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(0.18f))) {
+                    Box(
+                        Modifier.fillMaxWidth(state.progress.coerceIn(0f, 1f)).height(4.dp).clip(RoundedCornerShape(2.dp))
+                            .background(Brush.horizontalGradient(listOf(Color(0xFFCFE0FF), Color(0xFF7FA6FF)))),
+                    )
+                }
+            } else {
+                Txt(greeting(), Color.White, 40.sp, FontWeight.ExtraBold)
+                Spacer(Modifier.height(10.dp))
+                Txt("Connect Plex or Jellyfin in Settings", Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
             }
-        } else {
-            Txt(greeting(), Color.White, 40.sp, FontWeight.ExtraBold)
-            Spacer(Modifier.height(10.dp))
-            Txt("Connect Plex or Jellyfin in Settings", Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
         }
     }
 }
 
 @Composable
-private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, onFocusItem: (MediaItem) -> Unit) {
+private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, onFocusItem: (Int, MediaItem) -> Unit) {
     Column {
-        Txt("Continue watching", Color(0xFFD6DBE4), 13.sp, FontWeight.SemiBold, Modifier.padding(start = 2.dp, bottom = 12.dp))
+        Txt("Continue watching", Color(0xFFD6DBE4), 13.sp, FontWeight.SemiBold, Modifier.padding(start = 14.dp, bottom = 6.dp))
         if (items.isEmpty()) {
             Txt("Nothing in progress yet", Color(0xFF6A7488), 13.sp, FontWeight.Normal)
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+            ) {
                 itemsIndexed(items) { i, item ->
-                    PosterCard(item, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier, onFocusItem)
+                    PosterCard(item, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier) { focused ->
+                        onFocusItem(i, focused)
+                    }
                 }
             }
         }
@@ -253,13 +294,18 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, onFocusItem
 @Composable
 private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: (MediaItem) -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(12.dp)
+    // snappy spring for the zoom; short tweens for glow + glass fade
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, spring(dampingRatio = 0.7f, stiffness = 1100f), label = "scale")
+    val elev by animateDpAsState(if (focused) 15.dp else 0.dp, tween(130), label = "elev")
+    val fa by animateFloatAsState(if (focused) 1f else 0f, tween(110), label = "glass")
     Box(
         modifier
             .width(100.dp).height(150.dp)
-            .scale(if (focused) 1.07f else 1f)
+            .scale(scale)
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus(item) } else focused = false }
             .focusable()
+            .shadow(elev, shape, clip = false, ambientColor = item.color, spotColor = item.color)
             .clip(shape)
             .background(Brush.linearGradient(listOf(item.color, item.color.copy(alpha = 0.5f)))),
     ) {
@@ -275,11 +321,28 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(0.22f))) {
             Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(3.dp).background(Color.White))
         }
-        // liquid-glass focus overlay
-        if (focused) {
-            Box(Modifier.fillMaxSize().clip(shape)
-                .background(Brush.linearGradient(listOf(Color.White.copy(0.38f), Color.White.copy(0.05f), Color.Transparent)))
-                .border(2.dp, Color.White, shape))
+        // ---- LIQUID GLASS (animated fade) ----
+        if (fa > 0.001f) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fa }) {
+                // glossy diagonal sheen
+                Box(Modifier.fillMaxSize().background(
+                    Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.White.copy(0.58f),
+                            0.16f to Color.White.copy(0.18f),
+                            0.40f to Color.White.copy(0.03f),
+                            1.00f to Color.Transparent,
+                        ),
+                    ),
+                ))
+                // soft top specular band
+                Box(Modifier.fillMaxWidth().height(26.dp).align(Alignment.TopStart).background(
+                    Brush.verticalGradient(listOf(Color.White.copy(0.30f), Color.Transparent)),
+                ))
+                // luminous rim: soft halo + crisp line
+                Box(Modifier.fillMaxSize().border(3.dp, Color.White.copy(0.20f), shape))
+                Box(Modifier.fillMaxSize().border(1.5.dp, Color.White.copy(0.92f), shape))
+            }
         }
     }
 }
@@ -310,10 +373,12 @@ private fun Dock(
 private fun GlassGroup(content: @Composable () -> Unit) {
     Row(
         Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(0.17f), Color.White.copy(0.06f), Color.White.copy(0.03f))))
+            .background(
+                Brush.verticalGradient(listOf(Color.White.copy(0.17f), Color.White.copy(0.06f), Color.White.copy(0.03f))),
+                RoundedCornerShape(16.dp),
+            )
             .border(1.dp, Color.White.copy(0.16f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = { content() },
@@ -324,20 +389,19 @@ private fun GlassGroup(content: @Composable () -> Unit) {
 private fun AppTile(app: AppInfo, onFocus: () -> Unit, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(11.dp)
+    // clean TV focus: magnify + soft lift shadow only (no rim/gloss — icons vary in shape)
+    val scale by animateFloatAsState(if (focused) 1.2f else 1f, spring(dampingRatio = 0.6f, stiffness = 1000f), label = "scale")
+    val elev by animateDpAsState(if (focused) 13.dp else 0.dp, tween(130), label = "elev")
     Box(
         modifier
             .size(44.dp)
-            .scale(if (focused) 1.12f else 1f)
+            .scale(scale)
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus() } else focused = false }
             .focusable()
+            .shadow(elev, shape, clip = false, spotColor = Color.Black.copy(0.6f), ambientColor = Color.Black.copy(0.5f))
             .clip(shape),
     ) {
         Image(app.icon, app.label, Modifier.fillMaxSize())
-        if (focused) {
-            Box(Modifier.fillMaxSize()
-                .background(Brush.linearGradient(listOf(Color.White.copy(0.4f), Color.White.copy(0.05f), Color.Transparent)))
-                .border(2.dp, Color.White, shape))
-        }
     }
 }
 
@@ -345,18 +409,19 @@ private fun AppTile(app: AppInfo, onFocus: () -> Unit, onClick: () -> Unit, modi
 private fun DockButton(glyph: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(11.dp)
+    val scale by animateFloatAsState(if (focused) 1.14f else 1f, spring(dampingRatio = 0.62f, stiffness = 1100f), label = "scale")
     Box(
         Modifier
             .size(44.dp)
-            .scale(if (focused) 1.12f else 1f)
+            .scale(scale)
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .clip(shape)
             .background(Color.White.copy(0.1f))
-            .then(if (focused) Modifier.border(2.dp, Color.White, shape) else Modifier),
+            .then(if (focused) Modifier.border(1.5.dp, Color.White.copy(0.92f), shape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Txt(glyph, Color.White, 18.sp, FontWeight.Normal)
+        Txt(glyph, Color.White.copy(if (focused) 1f else 0.7f), 18.sp, FontWeight.Normal)
     }
 }
 
