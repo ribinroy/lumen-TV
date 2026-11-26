@@ -98,26 +98,21 @@ class MainActivity : ComponentActivity() {
 private fun Dashboard() {
     val ctx = LocalContext.current
 
-    // live clock
     var clock by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) { clock = fmt.format(Date()); delay(1000) }
     }
-    // weather
     var weather by remember { mutableStateOf(WeatherState()) }
     LaunchedEffect(Unit) {
         while (true) { weather = WeatherClient.fetch(); delay(15 * 60 * 1000L) }
     }
-    // apps + media
     val apps by produceState(initialValue = emptyList<AppInfo>()) {
         value = withContext(Dispatchers.IO) { loadApps(ctx) }
     }
     val media = remember { MediaRepository.continueWatching() }
 
-    // ambient color (driven by focus)
     var ambient by remember { mutableStateOf(DEFAULT_AMBIENT) }
-    // hero shows the currently focused media item (or the first one)
     var heroItem by remember { mutableStateOf<MediaItem?>(null) }
     val hero = heroItem ?: media.firstOrNull()
 
@@ -125,38 +120,32 @@ private fun Dashboard() {
         AmbientGlow(ambient, Modifier.fillMaxSize())
         WeatherBackground(weather.weather, Modifier.fillMaxSize())
 
-        // top-left logo
         Image(
-            painter = painterResource(R.drawable.ic_launcher_foreground),
+            painter = painterResource(R.drawable.lumen_logo),
             contentDescription = "LumenTV",
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 24.dp).size(52.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 36.dp, top = 22.dp).size(26.dp),
         )
-        // top-right clock + temp
         Txt(
-            text = clock + (weather.tempC?.let { " · ${it}°C" } ?: ""),
-            color = Color(0xFFEEF1F6), size = 26.sp, weight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 44.dp, top = 30.dp),
+            clock + (weather.tempC?.let { " · ${it}°C" } ?: ""),
+            Color(0xFFEEF1F6), 15.sp, FontWeight.Medium,
+            Modifier.align(Alignment.TopEnd).padding(end = 36.dp, top = 24.dp),
         )
 
-        // center band: feature (left) + continue-watching rail (right)
+        // content band, anchored in upper-middle
         Row(
-            Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(horizontal = 56.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = 40.dp, end = 32.dp, top = 112.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Feature(hero, Modifier.weight(1f))
-            Spacer(Modifier.width(32.dp))
-            Rail(
-                items = media,
-                onFocusItem = { item -> ambient = item.color; heroItem = item },
-            )
+            Feature(hero, Modifier.width(300.dp).padding(top = 18.dp))
+            Spacer(Modifier.weight(1f))
+            Rail(media) { item -> ambient = item.color; heroItem = item }
         }
 
-        // bottom dock
         Dock(
             apps = apps,
             onFocusColor = { ambient = it },
             onLaunch = { app -> runCatching { ctx.startActivity(app.launch) } },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 46.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
         )
     }
 }
@@ -165,26 +154,22 @@ private fun Dashboard() {
 private fun Feature(item: MediaItem?, modifier: Modifier = Modifier) {
     Column(modifier) {
         if (item != null) {
-            Txt("Continue watching · ${item.source}", Color(0xFF8FB9FF), 15.sp, FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
-            Txt(item.title, Color.White, 54.sp, FontWeight.ExtraBold)
+            Txt("CONTINUE WATCHING · ${item.source.uppercase()}", Color(0xFF8FB9FF), 11.sp, FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            Txt(
-                listOfNotNull(item.year, item.subtitle).joinToString(" · "),
-                Color(0xFFAEB6C4), 20.sp, FontWeight.Medium,
-            )
-            Spacer(Modifier.height(18.dp))
-            // progress
-            Box(Modifier.width(300.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(0.18f))) {
+            Txt(item.title, Color.White, 42.sp, FontWeight.ExtraBold)
+            Spacer(Modifier.height(10.dp))
+            Txt(listOfNotNull(item.year, item.subtitle).joinToString(" · "), Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.width(150.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(0.18f))) {
                 Box(
-                    Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(5.dp).clip(RoundedCornerShape(3.dp))
+                    Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(4.dp).clip(RoundedCornerShape(2.dp))
                         .background(Brush.horizontalGradient(listOf(Color(0xFFCFE0FF), Color(0xFF7FA6FF)))),
                 )
             }
         } else {
-            Txt(greeting(), Color.White, 50.sp, FontWeight.ExtraBold)
-            Spacer(Modifier.height(12.dp))
-            Txt("Connect Plex or Jellyfin in Settings", Color(0xFFAEB6C4), 20.sp, FontWeight.Medium)
+            Txt(greeting(), Color.White, 40.sp, FontWeight.ExtraBold)
+            Spacer(Modifier.height(10.dp))
+            Txt("Connect Plex or Jellyfin in Settings", Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
         }
     }
 }
@@ -192,11 +177,11 @@ private fun Feature(item: MediaItem?, modifier: Modifier = Modifier) {
 @Composable
 private fun Rail(items: List<MediaItem>, onFocusItem: (MediaItem) -> Unit) {
     Column {
-        Txt("Continue watching", Color(0xFFD6DBE4), 18.sp, FontWeight.SemiBold, Modifier.padding(start = 4.dp, bottom = 14.dp))
+        Txt("Continue watching", Color(0xFFD6DBE4), 13.sp, FontWeight.SemiBold, Modifier.padding(start = 2.dp, bottom = 12.dp))
         if (items.isEmpty()) {
-            Txt("Nothing in progress yet", Color(0xFF6A7488), 16.sp, FontWeight.Normal)
+            Txt("Nothing in progress yet", Color(0xFF6A7488), 13.sp, FontWeight.Normal)
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 itemsIndexed(items) { _, item -> PosterCard(item, onFocusItem) }
             }
         }
@@ -206,43 +191,33 @@ private fun Rail(items: List<MediaItem>, onFocusItem: (MediaItem) -> Unit) {
 @Composable
 private fun PosterCard(item: MediaItem, onFocus: (MediaItem) -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Column(
+    val shape = RoundedCornerShape(10.dp)
+    Box(
         Modifier
-            .width(150.dp)
+            .width(100.dp).height(150.dp)
+            .scale(if (focused) 1.07f else 1f)
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus(item) } else focused = false }
-            .focusable(),
+            .focusable()
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(item.color, item.color.copy(alpha = 0.5f)))),
     ) {
-        Box(
-            Modifier
-                .width(150.dp).height(225.dp)
-                .scale(if (focused) 1.06f else 1f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(item.color, item.color.copy(alpha = 0.55f))))
-                .border(
-                    width = if (focused) 3.dp else 0.dp,
-                    color = if (focused) Color.White else Color.Transparent,
-                    shape = RoundedCornerShape(16.dp),
-                ),
-        ) {
-            if (item.posterUrl != null) {
-                AsyncImage(
-                    model = item.posterUrl, contentDescription = item.title,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
-                )
-            }
-            // bottom gradient + title
-            Box(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().height(90.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.9f)))),
-            )
-            Txt(
-                item.title, Color.White, 17.sp, FontWeight.Bold,
-                Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 10.dp, bottom = 14.dp),
-            )
-            // progress bar
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(0.22f))) {
-                Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(4.dp).background(Color.White))
-            }
+        if (item.posterUrl != null) {
+            AsyncImage(item.posterUrl, item.title, Modifier.fillMaxSize().clip(shape))
+        }
+        // title scrim + title
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(62.dp)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.9f)))))
+        Txt(item.title, Color.White, 12.sp, FontWeight.Bold,
+            Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 7.dp, bottom = 9.dp))
+        // progress
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(0.22f))) {
+            Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(3.dp).background(Color.White))
+        }
+        // liquid-glass focus overlay
+        if (focused) {
+            Box(Modifier.fillMaxSize().clip(shape)
+                .background(Brush.linearGradient(listOf(Color.White.copy(0.38f), Color.White.copy(0.05f), Color.Transparent)))
+                .border(2.dp, Color.White, shape))
         }
     }
 }
@@ -255,15 +230,11 @@ private fun Dock(
     modifier: Modifier = Modifier,
 ) {
     val firstTile = remember { FocusRequester() }
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         GlassGroup {
             apps.forEachIndexed { i, app ->
-                AppTile(
-                    app = app,
-                    onFocus = { onFocusColor(app.color) },
-                    onClick = { onLaunch(app) },
-                    modifier = if (i == 0) Modifier.focusRequester(firstTile) else Modifier,
-                )
+                AppTile(app, { onFocusColor(app.color) }, { onLaunch(app) },
+                    if (i == 0) Modifier.focusRequester(firstTile) else Modifier)
             }
         }
         GlassGroup {
@@ -278,15 +249,11 @@ private fun Dock(
 private fun GlassGroup(content: @Composable () -> Unit) {
     Row(
         Modifier
-            .clip(RoundedCornerShape(26.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(Color.White.copy(0.13f), Color.White.copy(0.04f), Color.White.copy(0.02f)),
-                ),
-            )
-            .border(1.dp, Color.White.copy(0.14f), RoundedCornerShape(26.dp))
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(Color.White.copy(0.13f), Color.White.copy(0.04f), Color.White.copy(0.02f))))
+            .border(1.dp, Color.White.copy(0.14f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = { content() },
     )
@@ -295,34 +262,40 @@ private fun GlassGroup(content: @Composable () -> Unit) {
 @Composable
 private fun AppTile(app: AppInfo, onFocus: () -> Unit, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    Image(
-        bitmap = app.icon,
-        contentDescription = app.label,
-        modifier = modifier
-            .size(64.dp)
-            .scale(if (focused) 1.1f else 1f)
-            .clip(RoundedCornerShape(16.dp))
-            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(16.dp))
+    val shape = RoundedCornerShape(11.dp)
+    Box(
+        modifier
+            .size(44.dp)
+            .scale(if (focused) 1.12f else 1f)
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus() } else focused = false }
-            .focusable(),
-    )
+            .focusable()
+            .clip(shape),
+    ) {
+        Image(app.icon, app.label, Modifier.fillMaxSize())
+        if (focused) {
+            Box(Modifier.fillMaxSize()
+                .background(Brush.linearGradient(listOf(Color.White.copy(0.4f), Color.White.copy(0.05f), Color.Transparent)))
+                .border(2.dp, Color.White, shape))
+        }
+    }
 }
 
 @Composable
 private fun DockButton(glyph: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(11.dp)
     Box(
         Modifier
-            .size(64.dp)
-            .scale(if (focused) 1.1f else 1f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(0.1f))
-            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(16.dp))
+            .size(44.dp)
+            .scale(if (focused) 1.12f else 1f)
             .onFocusChanged { focused = it.isFocused }
-            .focusable(),
+            .focusable()
+            .clip(shape)
+            .background(Color.White.copy(0.1f))
+            .then(if (focused) Modifier.border(2.dp, Color.White, shape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Txt(glyph, Color.White, 24.sp, FontWeight.Normal)
+        Txt(glyph, Color.White, 18.sp, FontWeight.Normal)
     }
 }
 
