@@ -9,10 +9,22 @@
      -webkit-font-smoothing:antialiased; }
   html,body{ width:1920px; height:1080px; overflow:hidden; background:#000; color:#fff; }
   .stage{ position:relative; width:1920px; height:1080px; }
-  .bg{ position:absolute; inset:0; background:
-      radial-gradient(1500px 1000px at 88% 42%, rgba(60,86,140,.34), transparent 60%),
-      radial-gradient(900px 700px at 4% 80%, rgba(120,70,120,.12), transparent 60%),
-      linear-gradient(180deg,#07090e 0%, #04050a 60%, #000 100%); }
+  .bg{ position:absolute; inset:0; background:linear-gradient(180deg,#07090e 0%, #04050a 60%, #000 100%); }
+
+  /* ---------- ambient focus-driven glow ---------- */
+  @property --amb{ syntax:'<color>'; inherits:true; initial-value:#2f6fb0; }
+  :root{ --amb:#2f6fb0; transition:--amb 5.5s ease; }
+  .amb{ position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
+  .blob{ position:absolute; border-radius:50%; filter:blur(130px); will-change:transform; }
+  .b1{ width:1150px; height:1150px; left:-6%; top:-14%; opacity:.34;
+       background:radial-gradient(circle, var(--amb), transparent 66%); animation:bd1 78s ease-in-out infinite; }
+  .b2{ width:980px; height:980px; right:-8%; top:12%; opacity:.30;
+       background:radial-gradient(circle, color-mix(in srgb, var(--amb) 68%, #78b4ff 32%), transparent 66%); animation:bd2 104s ease-in-out infinite; }
+  .b3{ width:860px; height:860px; left:26%; bottom:-24%; opacity:.26;
+       background:radial-gradient(circle, color-mix(in srgb, var(--amb) 78%, #000 22%), transparent 66%); animation:bd3 126s ease-in-out infinite; }
+  @keyframes bd1{ 0%,100%{ transform:translate(0,0) scale(1) } 50%{ transform:translate(11%,8%) scale(1.14) } }
+  @keyframes bd2{ 0%,100%{ transform:translate(0,0) scale(1.05) } 50%{ transform:translate(-9%,6%) scale(.92) } }
+  @keyframes bd3{ 0%,100%{ transform:translate(0,0) scale(1) } 50%{ transform:translate(7%,-9%) scale(1.12) } }
 
   /* ---------- weather FX layer ---------- */
   .wx{ position:absolute; inset:0; z-index:1; overflow:hidden; pointer-events:none; }
@@ -117,6 +129,7 @@
 <body>
 <div class="stage">
   <div class="bg"></div>
+  <div class="amb"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
   <div class="wx" id="wx"></div>
 
   <div class="logo">
@@ -137,22 +150,22 @@
   <div class="cw">
     <div class="cwlabel">Continue watching</div>
     <div class="track">
-      <div class="card focused"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#2a6fb0,#123a63)"><div class="ttl">Toy Story</div></div><div class="bar"><i style="width:30%"></i></div></div></div>
-      <div class="card"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#8a6d2f,#3c2e12)"><div class="ttl">Malcolm in the Middle</div></div><div class="bar"><i style="width:62%"></i></div></div></div>
-      <div class="card"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#1f2937,#060a12)"><div class="ttl">Bourne Supremacy</div></div><div class="bar"><i style="width:18%"></i></div></div></div>
-      <div class="card"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#374151,#0b0f16)"><div class="ttl">Jason Bourne</div></div><div class="bar"><i style="width:45%"></i></div></div></div>
+      <div class="card focused" data-color="#2f6fb0"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#2a6fb0,#123a63)"><div class="ttl">Toy Story</div></div><div class="bar"><i style="width:30%"></i></div></div></div>
+      <div class="card" data-color="#8a6d2f"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#8a6d2f,#3c2e12)"><div class="ttl">Malcolm in the Middle</div></div><div class="bar"><i style="width:62%"></i></div></div></div>
+      <div class="card" data-color="#3a5a7a"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#1f2937,#060a12)"><div class="ttl">Bourne Supremacy</div></div><div class="bar"><i style="width:18%"></i></div></div></div>
+      <div class="card" data-color="#4a5566"><div class="poster"><div class="art" style="background:linear-gradient(160deg,#374151,#0b0f16)"><div class="ttl">Jason Bourne</div></div><div class="bar"><i style="width:45%"></i></div></div></div>
     </div>
   </div>
 
   <!-- BOTTOM dock -->
   <div class="dock">
     <div class="group">
-      <div class="ic" style="background:#fff;color:#ff0000">▶</div>
-      <div class="ic" style="background:linear-gradient(135deg,#e5a00d,#b8790a)">P</div>
-      <div class="ic" style="background:linear-gradient(135deg,#ab5dff,#7a24d6)">J</div>
-      <div class="ic sel" style="background:linear-gradient(135deg,#00b3ff,#005bea)">w</div>
-      <div class="ic" style="background:#1DB954">♫</div>
-      <div class="ic" style="background:#e50914">N</div>
+      <div class="ic" data-color="#ff3b30" style="background:#fff;color:#ff0000">▶</div>
+      <div class="ic" data-color="#e5a00d" style="background:linear-gradient(135deg,#e5a00d,#b8790a)">P</div>
+      <div class="ic" data-color="#ab5dff" style="background:linear-gradient(135deg,#ab5dff,#7a24d6)">J</div>
+      <div class="ic sel" data-color="#0a84ff" style="background:linear-gradient(135deg,#00b3ff,#005bea)">w</div>
+      <div class="ic" data-color="#1DB954" style="background:#1DB954">♫</div>
+      <div class="ic" data-color="#e50914" style="background:#e50914">N</div>
     </div>
     <div class="group">
       <div class="ic" style="background:rgba(255,255,255,.14);font-size:24px">▦</div>
@@ -161,11 +174,38 @@
   </div>
 </div>
 <script>
+  var params = new URLSearchParams(location.search);
   // Weather state: URL hash (#rain / #snow / #clear / #clouds), default rain
   var WX = (location.hash || '#rain').slice(1);
   var wx = document.getElementById('wx');
   var R = function(a,b){ return a + Math.random()*(b-a); };
   wx.className = 'wx ' + WX;
+
+  // ----- ambient focus-driven color -----
+  var root = document.documentElement;
+  function setAmbient(c){ if(c) root.style.setProperty('--amb', c); }
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.card'));
+  var icons = Array.prototype.slice.call(document.querySelectorAll('.dock .ic'));
+  // demo override: ?f=<0..3> focuses a Continue-watching card; ?a=<0..5> focuses a dock app
+  var fo = params.get('f'), ao = params.get('a');
+  if (fo !== null){
+    cards.forEach(function(el){ el.classList.remove('focused'); });
+    icons.forEach(function(el){ el.classList.remove('sel'); });
+    (cards[+fo]||cards[0]).classList.add('focused');
+  } else if (ao !== null){
+    cards.forEach(function(el){ el.classList.remove('focused'); });
+    icons.forEach(function(el){ el.classList.remove('sel'); });
+    (icons[+ao]||icons[0]).classList.add('sel');
+  }
+  // initial ambient = whatever is highlighted
+  var hot = document.querySelector('.card.focused') || document.querySelector('.dock .ic.sel');
+  if (hot) setAmbient(hot.getAttribute('data-color'));
+  // live: moving focus updates the glow (slow transition handles the fade)
+  cards.concat(icons).forEach(function(el){
+    var c = el.getAttribute('data-color');
+    el.addEventListener('mouseenter', function(){ setAmbient(c); });
+    el.addEventListener('focus', function(){ setAmbient(c); });
+  });
 
   if (WX === 'rain'){
     for (var i=0;i<240;i++){
