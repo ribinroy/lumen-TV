@@ -14,6 +14,41 @@
       radial-gradient(900px 700px at 4% 80%, rgba(120,70,120,.12), transparent 60%),
       linear-gradient(180deg,#07090e 0%, #04050a 60%, #000 100%); }
 
+  /* ---------- weather FX layer ---------- */
+  .wx{ position:absolute; inset:0; z-index:1; overflow:hidden; pointer-events:none; }
+  /* rain */
+  .drop{ position:absolute; top:-40px; width:2px; border-radius:2px;
+         background:linear-gradient(180deg, rgba(174,198,255,0), rgba(174,198,255,.55));
+         animation:fall linear infinite; }
+  @keyframes fall{ to{ transform:translateY(1160px); } }
+  .wx.rain::after{ content:""; position:absolute; inset:0;
+         background:radial-gradient(1200px 800px at 85% 20%, rgba(40,70,120,.18), transparent 60%); }
+  /* snow */
+  .flake{ position:absolute; top:-20px; border-radius:50%; background:#eaf1ff;
+          filter:blur(.4px); animation:drift linear infinite; }
+  @keyframes drift{ to{ transform:translateY(1120px) translateX(40px); } }
+  .wx.snow::after{ content:""; position:absolute; inset:0;
+          background:radial-gradient(1200px 800px at 80% 15%, rgba(150,180,220,.12), transparent 60%); }
+  /* clear / sunny */
+  .sun{ position:absolute; top:-220px; right:-180px; width:760px; height:760px; border-radius:50%;
+        background:radial-gradient(circle, rgba(255,214,140,.55) 0%, rgba(255,185,90,.22) 26%, rgba(255,180,80,0) 60%);
+        animation:breathe 7s ease-in-out infinite; }
+  .ray{ position:absolute; top:-120px; right:60px; width:900px; height:900px; opacity:.5;
+        background:conic-gradient(from 0deg at 72% 18%,
+           rgba(255,210,130,.14) 0deg, transparent 10deg, rgba(255,210,130,.12) 20deg, transparent 32deg,
+           rgba(255,210,130,.14) 44deg, transparent 56deg, rgba(255,210,130,.1) 70deg, transparent 84deg);
+        animation:spin 90s linear infinite; }
+  @keyframes breathe{ 0%,100%{ transform:scale(1); opacity:.9 } 50%{ transform:scale(1.06); opacity:1 } }
+  @keyframes spin{ to{ transform:rotate(360deg) } }
+  .mote{ position:absolute; border-radius:50%; background:rgba(255,224,170,.7); filter:blur(1px);
+         animation:floaty 9s ease-in-out infinite; }
+  @keyframes floaty{ 0%,100%{ transform:translateY(0) } 50%{ transform:translateY(-26px) } }
+  /* clouds */
+  .cloud{ position:absolute; border-radius:50%; filter:blur(40px);
+          background:radial-gradient(circle, rgba(120,140,175,.28), rgba(120,140,175,0) 70%);
+          animation:sail linear infinite; }
+  @keyframes sail{ from{ transform:translateX(-120px) } to{ transform:translateX(2100px) } }
+
   /* top corners */
   .logo{ position:absolute; top:48px; left:70px; z-index:6; display:flex; align-items:center; gap:13px; }
   .logo img{ width:34px; height:34px; opacity:.95; }
@@ -81,11 +116,12 @@
 <body>
 <div class="stage">
   <div class="bg"></div>
+  <div class="wx" id="wx"></div>
 
   <div class="logo">
     <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAAACXBIWXMAAAAAAAAAAQCEeRdzAAAABGNJQ1ABBAABk7gAvQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAABGdBTUEAALGPC/xhBQAAAaVJREFUeJzNlUsohFEUxz95LBQNRSSyVZQiK2RnoVlYeJSSlCJsbJCdPFbYSLGUjZ2VBYkoJaUUMXlMjTyaDTOJPPJzPmK+e2eGO1Gc/+br65zfPeeee8+1XNbP9MPw3wBgkcYstzwQJCAKckAHKVhm+vioZg2neekjIxaArRo2FMgVI+TFArBVy5YCuWGSglgAFnE0sqNA7mWPSs0BthJoZk+BPLNAlTnAVhJtHKLaCm7J0BBgK5kuTjTIFk0CNwTYSqEHnwbZC52U7wG2XPRzoUG89JJjCngvZ4wXDbKGyxxQyabW3BHJzDCDdKa01ZcpNt+DOqnXaee0mnchj3kl+IVpMp0eX4e341fCt8NPY/TgQqlTtZlIfpGDExiQEaObj3ozQLmkGs3Gif8akMqE3LyQPTJKtww65+HJjw5w41HWW6fs7X8Bq46/l+IXAZAtY8NpfjoVeB93jmYO6oAW7bLMkRu2NyXKuFsk6wNQxJISvC/jNXJ3Ehni6dPvTGa5ZQ/0TU7lLfCIjjhmWO5d9NNhUcGuFBOQEq8lruEfPG1/DngFA3wwzFoQoqMAAAAASUVORK5CYII=" alt="logo">
   </div>
-  <div class="clock">15:33</div>
+  <div class="clock">15:33 · 13°C</div>
 
   <!-- LEFT featured -->
   <div class="feature">
@@ -123,5 +159,62 @@
     </div>
   </div>
 </div>
+<script>
+  // Weather state: URL hash (#rain / #snow / #clear / #clouds), default rain
+  var WX = (location.hash || '#rain').slice(1);
+  var wx = document.getElementById('wx');
+  var R = function(a,b){ return a + Math.random()*(b-a); };
+  wx.className = 'wx ' + WX;
+
+  if (WX === 'rain'){
+    for (var i=0;i<150;i++){
+      var d=document.createElement('div'); d.className='drop';
+      var h=R(14,30);
+      d.style.left=R(0,1920)+'px';
+      d.style.height=h+'px';
+      d.style.top=R(-40,1080)+'px';
+      d.style.opacity=R(.12,.4);
+      d.style.transform='rotate(10deg)';
+      d.style.animationDuration=R(.5,.9)+'s';
+      d.style.animationDelay=(-R(0,1))+'s';
+      wx.appendChild(d);
+    }
+  } else if (WX === 'snow'){
+    for (var i=0;i<130;i++){
+      var f=document.createElement('div'); f.className='flake';
+      var s=R(2,6);
+      f.style.left=R(0,1920)+'px';
+      f.style.width=s+'px'; f.style.height=s+'px';
+      f.style.top=R(-20,1080)+'px';
+      f.style.opacity=R(.3,.85);
+      f.style.animationDuration=R(6,12)+'s';
+      f.style.animationDelay=(-R(0,8))+'s';
+      wx.appendChild(f);
+    }
+  } else if (WX === 'clear'){
+    var sun=document.createElement('div'); sun.className='sun'; wx.appendChild(sun);
+    var ray=document.createElement('div'); ray.className='ray'; wx.appendChild(ray);
+    for (var i=0;i<16;i++){
+      var m=document.createElement('div'); m.className='mote';
+      var s=R(3,7);
+      m.style.width=s+'px'; m.style.height=s+'px';
+      m.style.left=R(900,1860)+'px'; m.style.top=R(60,520)+'px';
+      m.style.opacity=R(.3,.8);
+      m.style.animationDelay=(-R(0,9))+'s';
+      wx.appendChild(m);
+    }
+  } else if (WX === 'clouds'){
+    for (var i=0;i<6;i++){
+      var c=document.createElement('div'); c.className='cloud';
+      var w=R(300,560);
+      c.style.width=w+'px'; c.style.height=w*0.6+'px';
+      c.style.top=R(-40,420)+'px'; c.style.left=R(-200,1600)+'px';
+      c.style.opacity=R(.5,1);
+      c.style.animationDuration=R(50,90)+'s';
+      c.style.animationDelay=(-R(0,60))+'s';
+      wx.appendChild(c);
+    }
+  }
+</script>
 </body>
 </html>
