@@ -16,11 +16,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -39,21 +44,35 @@ fun WeatherBackground(weather: Weather, modifier: Modifier = Modifier) {
     }
 }
 
-private class Drop(var x: Float, var y: Float, val len: Float, val speed: Float, val alpha: Float, val wide: Boolean)
+private class Bead(val x: Float, val y: Float, val r: Float)
+private class Runner(var x: Float, var y: Float, val w: Float, val speed: Float, var top: Float, var wob: Float)
 
+/** A single glass water droplet: soft body, refraction shadow, bright specular highlight. */
+private fun DrawScope.drawBead(x: Float, y: Float, r: Float, bright: Float = 1f) {
+    val c = Offset(x, y)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color.White.copy(0.02f), Color.White.copy(0.11f * bright), Color.White.copy(0.015f)),
+            center = Offset(x - r * 0.15f, y - r * 0.15f), radius = r * 1.15f,
+        ),
+        radius = r * 1.1f, center = c,
+    )
+    // lower-right refraction edge (reads as glass thickness)
+    drawCircle(Color.White.copy(0.14f * bright), r * 0.42f, Offset(x + r * 0.34f, y + r * 0.38f))
+    // bright specular highlight, upper-left
+    drawCircle(Color.White.copy(0.55f * bright), r * 0.26f, Offset(x - r * 0.32f, y - r * 0.34f))
+}
+
+/** Rain-on-glass: static condensation beads + a few slow runners that trickle down leaving wet trails. */
 @Composable
 private fun RainLayer(w: Float, h: Float) {
-    val drops = remember(w, h) {
-        List(150) {
-            val near = Random.nextFloat() < 0.45f
-            Drop(
-                x = Random.nextFloat() * w,
-                y = Random.nextFloat() * h,
-                len = if (near) 40f + Random.nextFloat() * 35f else 18f + Random.nextFloat() * 20f,
-                speed = if (near) 1700f + Random.nextFloat() * 900f else 1100f + Random.nextFloat() * 700f,
-                alpha = if (near) 0.45f + Random.nextFloat() * 0.35f else 0.2f + Random.nextFloat() * 0.25f,
-                wide = near,
-            )
+    val beads = remember(w, h) {
+        List(150) { Bead(Random.nextFloat() * w, Random.nextFloat() * h, 1.4f + Random.nextFloat() * 4.2f) }
+    }
+    val runners = remember(w, h) {
+        List(9) {
+            val y = Random.nextFloat() * h
+            Runner(Random.nextFloat() * w, y, 2.6f + Random.nextFloat() * 4.5f, 16f + Random.nextFloat() * 40f, y, Random.nextFloat() * 6.28f)
         }
     }
     var tick by remember { mutableStateOf(0L) }
@@ -62,24 +81,30 @@ private fun RainLayer(w: Float, h: Float) {
         while (true) withFrameNanos { t ->
             val dt = if (prev == 0L) 0f else (t - prev) / 1_000_000_000f
             prev = t
-            for (d in drops) {
-                d.y += d.speed * dt
-                d.x += d.speed * dt * 0.17f // slight slant
-                if (d.y > h) { d.y = -d.len; d.x = Random.nextFloat() * w }
+            for (rn in runners) {
+                rn.y += rn.speed * dt       // slow trickle, straight down
+                if (rn.y > h + 14f) { rn.y = -12f; rn.x = Random.nextFloat() * w; rn.top = rn.y }
             }
             tick = t
         }
     }
+    // static condensation (drawn once — cheap, no per-frame cost)
+    Canvas(Modifier.fillMaxSize()) {
+        for (b in beads) drawBead(b.x, b.y, b.r, bright = 0.85f)
+    }
+    // animated runners + their wet trails
     Canvas(Modifier.fillMaxSize()) {
         tick // subscribe
-        for (d in drops) {
+        for (rn in runners) {
             drawLine(
-                color = Color(0xFFE6F0FF).copy(alpha = d.alpha),
-                start = Offset(d.x, d.y),
-                end = Offset(d.x - d.len * 0.17f, d.y + d.len),
-                strokeWidth = if (d.wide) 3f else 2f,
-                cap = StrokeCap.Round,
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(0.0f), Color.White.copy(0.07f)),
+                    startY = rn.top, endY = rn.y,
+                ),
+                start = Offset(rn.x, rn.top), end = Offset(rn.x, rn.y),
+                strokeWidth = rn.w * 1.25f, cap = StrokeCap.Round,
             )
+            drawBead(rn.x, rn.y, rn.w * 1.7f, bright = 1.1f) // heavy head drop
         }
     }
 }
@@ -89,13 +114,13 @@ private class Flake(var x: Float, var y: Float, val r: Float, val speed: Float, 
 @Composable
 private fun SnowLayer(w: Float, h: Float) {
     val flakes = remember(w, h) {
-        List(120) {
+        List(95) {
             Flake(
                 x = Random.nextFloat() * w,
                 y = Random.nextFloat() * h,
-                r = 2f + Random.nextFloat() * 4f,
-                speed = 30f + Random.nextFloat() * 50f,
-                alpha = 0.3f + Random.nextFloat() * 0.55f,
+                r = 1.5f + Random.nextFloat() * 3f,
+                speed = 26f + Random.nextFloat() * 46f,
+                alpha = 0.1f + Random.nextFloat() * 0.26f, // softer so it doesn't fight text
                 phase = Random.nextFloat() * 6.28f,
             )
         }
@@ -122,22 +147,119 @@ private fun SnowLayer(w: Float, h: Float) {
     }
 }
 
+// Sun style: 2 = clean sunburst (picked)
+private const val SUN_VARIANT = 2
+private const val SUN_DEMO = false
+
+private class Mote(var x: Float, var y: Float, val r: Float, val speed: Float, val alpha: Float, val phase: Float)
+
 @Composable
 private fun ClearLayer(w: Float, h: Float) {
     val tr = rememberInfiniteTransition(label = "clear")
     val pulse by tr.animateFloat(
-        0.92f, 1.06f,
-        infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse), label = "pulse",
+        0.97f, 1.04f,
+        infiniteRepeatable(tween(6500, easing = LinearEasing), RepeatMode.Reverse), label = "pulse",
     )
+    val sway by tr.animateFloat(
+        -2.5f, 2.5f,
+        infiniteRepeatable(tween(15000, easing = LinearEasing), RepeatMode.Reverse), label = "sway",
+    )
+    val rayRot by tr.animateFloat(
+        0f, 360f,
+        infiniteRepeatable(tween(110000, easing = LinearEasing), RepeatMode.Restart), label = "rayRot",
+    )
+    val motes = remember(w, h) {
+        List(18) {
+            Mote(
+                x = w * 0.45f + Random.nextFloat() * w * 0.55f,
+                y = Random.nextFloat() * h * 0.75f,
+                r = 1.1f + Random.nextFloat() * 2.4f,
+                speed = 5f + Random.nextFloat() * 11f,
+                alpha = 0.12f + Random.nextFloat() * 0.35f,
+                phase = Random.nextFloat() * 6.28f,
+            )
+        }
+    }
+    var time by remember { mutableStateOf(0f) }
+    LaunchedEffect(w, h) {
+        var prev = 0L
+        while (true) withFrameNanos { t ->
+            val dt = if (prev == 0L) 0f else (t - prev) / 1_000_000_000f
+            prev = t
+            time += dt
+            for (m in motes) {
+                m.y -= m.speed * dt // dust drifts gently upward
+                m.x += sin(time * 0.5f + m.phase) * 6f * dt
+                if (m.y < -4f) { m.y = h * 0.78f; m.x = w * 0.45f + Random.nextFloat() * w * 0.55f }
+            }
+        }
+    }
+    var demoVariant by remember { mutableStateOf(0) }
+    if (SUN_DEMO) {
+        LaunchedEffect(Unit) { while (true) { delay(7000); demoVariant = (demoVariant + 1) % 3 } }
+    }
+    val variant = if (SUN_DEMO) demoVariant else SUN_VARIANT
+    val sun = Offset(w * 0.9f, -h * 0.03f)
     Canvas(Modifier.fillMaxSize()) {
-        val c = Offset(w * 0.82f, h * 0.12f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x8CFFD68C), Color(0x38FFB95A), Color(0x00FFB450)),
-                center = c, radius = 460f * pulse,
-            ),
-            radius = 460f * pulse, center = c,
+        time // subscribe to motes
+        // warm golden-hour atmosphere pooling from the sun corner (all variants)
+        drawRect(
+            brush = Brush.verticalGradient(listOf(Color(0x0CFFD79A), Color(0x03FFC27A), Color.Transparent), startY = 0f, endY = h * 0.68f),
+            size = size,
         )
+        drawRect(
+            brush = Brush.radialGradient(listOf(Color(0x15FFCE86), Color(0x06FFB866), Color.Transparent), center = sun, radius = (w + h) * 0.6f),
+            size = size,
+        )
+
+        when (variant) {
+            // ---- Variant 1: soft broad sunbeams fanning into the room ----
+            1 -> {
+                val beamLen = (w + h) * 1.35f
+                for (i in 0 until 4) {
+                    rotate(degrees = 13f + i * 17f + sway, pivot = sun) {
+                        val hw = 34f + i * 8f
+                        val a = 0.05f * (0.7f + 0.3f * sin(time * 0.4f + i * 1.7f).toFloat())
+                        val beam = Path().apply {
+                            moveTo(sun.x - hw, sun.y); lineTo(sun.x + hw, sun.y)
+                            lineTo(sun.x + hw * 2.2f, sun.y + beamLen); lineTo(sun.x - hw * 2.2f, sun.y + beamLen); close()
+                        }
+                        drawPath(beam, brush = Brush.verticalGradient(
+                            listOf(Color(0xFFFFE7BC).copy(alpha = a), Color.Transparent),
+                            startY = sun.y, endY = sun.y + beamLen * 0.7f))
+                    }
+                }
+            }
+            // ---- Variant 2: clean symmetric sunburst, slowly rotating ----
+            2 -> {
+                val rayLen = (w + h) * 1.25f
+                rotate(degrees = rayRot * 0.5f + sway, pivot = sun) {
+                    val count = 16
+                    for (i in 0 until count) {
+                        rotate(degrees = i * (360f / count), pivot = sun) {
+                            val hw = 3.2f
+                            val a = 0.038f * (0.8f + 0.2f * sin(time * 0.7f + i).toFloat())
+                            val ray = Path().apply {
+                                moveTo(sun.x - hw, sun.y); lineTo(sun.x + hw, sun.y)
+                                lineTo(sun.x + hw * 2.2f, sun.y + rayLen); lineTo(sun.x - hw * 2.2f, sun.y + rayLen); close()
+                            }
+                            drawPath(ray, brush = Brush.verticalGradient(
+                                listOf(Color(0xFFFFE8BE).copy(alpha = a), Color.Transparent),
+                                startY = sun.y, endY = sun.y + rayLen * 0.66f))
+                        }
+                    }
+                }
+            }
+            // Variant 0: minimal — no rays, just the glow
+            else -> {}
+        }
+
+        // layered sun bloom (all variants): wide glow -> warm mid -> hot core
+        drawCircle(Brush.radialGradient(listOf(Color(0x14FFD98F), Color(0x05FFC266), Color.Transparent), center = sun, radius = 600f * pulse), radius = 600f * pulse, center = sun)
+        drawCircle(Brush.radialGradient(listOf(Color(0x22FFE2A6), Color(0x07FFD07A), Color.Transparent), center = sun, radius = 280f * pulse), radius = 280f * pulse, center = sun)
+        drawCircle(Brush.radialGradient(listOf(Color(0x4CFFF2D4), Color(0x12FFE0A0), Color.Transparent), center = sun, radius = 110f * pulse), radius = 110f * pulse, center = sun)
+        // dust motes catching the light
+        for (m in motes) drawCircle(Color(0xFFFFE6B8).copy(alpha = m.alpha), radius = m.r, center = Offset(m.x, m.y))
     }
 }
 
