@@ -17,10 +17,11 @@
   /* ---------- weather FX layer ---------- */
   .wx{ position:absolute; inset:0; z-index:1; overflow:hidden; pointer-events:none; }
   /* rain */
-  .drop{ position:absolute; top:-40px; width:2px; border-radius:2px;
-         background:linear-gradient(180deg, rgba(174,198,255,0), rgba(174,198,255,.55));
+  .drop{ position:absolute; top:-80px; width:2.5px; border-radius:3px;
+         background:linear-gradient(180deg, rgba(190,210,255,0) 0%, rgba(200,220,255,.45) 55%, rgba(230,240,255,.95) 100%);
+         box-shadow:0 0 4px rgba(190,215,255,.5);
          animation:fall linear infinite; }
-  @keyframes fall{ to{ transform:translateY(1160px); } }
+  @keyframes fall{ to{ transform:translateY(1220px) rotate(10deg); } }
   .wx.rain::after{ content:""; position:absolute; inset:0;
          background:radial-gradient(1200px 800px at 85% 20%, rgba(40,70,120,.18), transparent 60%); }
   /* snow */
@@ -167,15 +168,17 @@
   wx.className = 'wx ' + WX;
 
   if (WX === 'rain'){
-    for (var i=0;i<150;i++){
+    for (var i=0;i<240;i++){
       var d=document.createElement('div'); d.className='drop';
-      var h=R(14,30);
+      var near=Math.random()<.45;               // mix of near (big/fast) and far (small) drops
+      var h=near?R(40,75):R(18,38);
       d.style.left=R(0,1920)+'px';
       d.style.height=h+'px';
-      d.style.top=R(-40,1080)+'px';
-      d.style.opacity=R(.12,.4);
+      d.style.width=(near?3:2)+'px';
+      d.style.top=R(-80,1080)+'px';
+      d.style.opacity=near?R(.45,.8):R(.2,.45);
       d.style.transform='rotate(10deg)';
-      d.style.animationDuration=R(.5,.9)+'s';
+      d.style.animationDuration=(near?R(.4,.6):R(.6,.95))+'s';
       d.style.animationDelay=(-R(0,1))+'s';
       wx.appendChild(d);
     }
