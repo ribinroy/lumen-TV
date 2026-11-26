@@ -4,3 +4,8 @@ local.properties
 build/
 *.apk
 *.keystore
+.gradle/
+**/build/
+*.apk
+local.properties
+.idea/
