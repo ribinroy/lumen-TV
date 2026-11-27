@@ -22,12 +22,10 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- "Easy link": read the Plex/Jellyfin servers configured in LumenPlay (its provider
-         only answers LumenTV signed with the pinned key; see LumenPlayLink.kt). -->
-    <uses-permission android:name="com.ribin.lumenplay.permission.READ_LINKED_SERVERS" />
-
     <!-- See other launchers' apps without QUERY_ALL_PACKAGES -->
     <queries>
+        <!-- "Easy link": LumenPlay's server provider (it only answers LumenTV signed with the
+             pinned key, and we only trust it when it's LumenPlay signed with ITS pinned key). -->
         <package android:name="com.ribin.lumenplay" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
