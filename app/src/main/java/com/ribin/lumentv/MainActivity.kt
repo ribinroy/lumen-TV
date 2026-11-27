@@ -218,10 +218,57 @@ private fun loadApps(ctx: Context): List<AppInfo> {
 }
 
 class MainActivity : ComponentActivity() {
+    private var lastStepAt = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { Dashboard() }
     }
+
+    /**
+     * Remote scroll wheels (e.g. LG Magic Remote) and mice arrive as ACTION_SCROLL.
+     * Translate each notch into a D-pad step so it drives the same focus logic
+     * (left-anchored carousel, zoom, sound). Wheel down / right = next.
+     */
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.action == android.view.MotionEvent.ACTION_SCROLL) {
+            val v = ev.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
+            val h = ev.getAxisValue(android.view.MotionEvent.AXIS_HSCROLL)
+            android.util.Log.d(INPUT_TAG, "scroll v=$v h=$h source=${ev.source}")
+            val d = if (kotlin.math.abs(h) > kotlin.math.abs(v)) h else -v
+            if (d != 0f) { stepFocus(forward = d > 0f); return true }
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    /** Page up/down (what some remotes send for the wheel) also step the carousel. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            android.util.Log.d(INPUT_TAG, "key ${android.view.KeyEvent.keyCodeToString(event.keyCode)} source=${event.source}")
+        }
+        val forward = when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_PAGE_DOWN -> true
+            android.view.KeyEvent.KEYCODE_PAGE_UP -> false
+            else -> null
+        }
+        if (forward != null) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) stepFocus(forward)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** Inject a D-pad left/right press, throttled so a fast spin doesn't skip wildly. */
+    private fun stepFocus(forward: Boolean) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastStepAt < 110L) return
+        lastStepAt = now
+        val code = if (forward) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
+        super.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+        super.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+    }
+
+    private companion object { const val INPUT_TAG = "LumenInput" }
 }
 
 @Composable
@@ -280,6 +327,7 @@ private fun Dashboard() {
     var slideDir by remember { mutableStateOf(1) } // 1 = moved right, -1 = moved left
     val hero = heroItem ?: media.firstOrNull()
     val firstPoster = remember { FocusRequester() }
+    val navSound = rememberNavSound() // shared chime for carousel + dock moves
     // Focus the rail's first item when the content kind changes (empty connect-card <-> posters),
     // NOT on every resume — so returning from an app keeps the last focus.
     LaunchedEffect(media.isEmpty()) { runCatching { firstPoster.requestFocus() } }
@@ -362,6 +410,7 @@ private fun Dashboard() {
                         heroItem = item
                     },
                     onAmbient = { ambient = it },
+                    onMove = navSound,
                 )
             }
         }
@@ -383,6 +432,7 @@ private fun Dashboard() {
             onToggleHide = toggleHide,
             onExitEdit = { editMode = false },
             onOpenSettings = openSettings,
+            onNav = navSound,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
         )
       }
@@ -483,27 +533,33 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
 }
 
 @Composable
-private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit, onAmbient: (Color) -> Unit) {
+/** Shared navigation chime (calm bell, long smooth fade). Returns a play() callback. */
+private fun rememberNavSound(): () -> Unit {
     val ctx = LocalContext.current
-    val listState = rememberLazyListState()
-    var focusedIndex by remember { mutableStateOf(0) }
-    // soft "beem" that fades out, on each focus move (not on first focus)
-    val soundPool = remember {
-        SoundPool.Builder().setMaxStreams(2).setAudioAttributes(
+    val pool = remember {
+        // 4 streams so quick moves let the long tails overlap instead of cutting off
+        SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
         ).build()
     }
-    val soundId = remember { soundPool.load(ctx, R.raw.nav_move, 1) }
-    DisposableEffect(Unit) { onDispose { soundPool.release() } }
-    var armed by remember { mutableStateOf(false) }
+    val id = remember { pool.load(ctx, R.raw.nav_move, 1) }
+    DisposableEffect(Unit) { onDispose { pool.release() } }
+    return remember { { runCatching { pool.play(id, 0.55f, 0.55f, 1, 0, 1f) }; Unit } }
+}
+
+@Composable
+private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit, onAmbient: (Color) -> Unit, onMove: () -> Unit) {
+    val listState = rememberLazyListState()
+    var focusedIndex by remember { mutableStateOf(0) }
+    var armed by remember { mutableStateOf(false) } // no chime on the very first focus
     // Anchor the focused card to the LEFT edge: scrolling it to the start slides cards
     // on its left off (they dissolve under the left fade, toward the title side). Because
     // LazyRow clamps at the end, the highlight only drifts right once fully scrolled.
     LaunchedEffect(focusedIndex) {
         runCatching { listState.animateScrollToItem(focusedIndex) }
-        if (armed) runCatching { soundPool.play(soundId, 0.6f, 0.6f, 1, 0, 1f) } else armed = true
+        if (armed) onMove() else armed = true
     }
     Box(modifier.fillMaxWidth()) {
         LazyRow(
@@ -655,6 +711,7 @@ private fun Dock(
     onToggleHide: (AppInfo) -> Unit,
     onExitEdit: () -> Unit,
     onOpenSettings: () -> Unit,
+    onNav: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val firstTile = remember { FocusRequester() }
@@ -664,7 +721,7 @@ private fun Dock(
                 AppTile(
                     app = app,
                     editMode = editMode,
-                    onFocus = { onFocusColor(app.color) },
+                    onFocus = { onFocusColor(app.color); onNav() },
                     onLaunch = { onLaunch(app) },
                     onEnterEdit = onEnterEdit,
                     onMoveLeft = { onMove(app, true) },
@@ -675,7 +732,7 @@ private fun Dock(
                 )
             }
             // Settings lives as the last icon in the SAME pill (no separate dock box).
-            DockButton("⚙") { onOpenSettings() }
+            DockButton("⚙", onFocus = onNav) { onOpenSettings() }
         }
     }
 }
@@ -771,7 +828,7 @@ private fun AppTile(
 }
 
 @Composable
-private fun DockButton(glyph: String, onClick: () -> Unit) {
+private fun DockButton(glyph: String, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(11.dp)
     val scale by animateFloatAsState(if (focused) 1.14f else 1f, spring(dampingRatio = 0.62f, stiffness = 1100f), label = "scale")
@@ -780,7 +837,7 @@ private fun DockButton(glyph: String, onClick: () -> Unit) {
         Modifier
             .size(44.dp)
             .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { if (it.isFocused && !focused) onFocus(); focused = it.isFocused }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .clip(shape)
             .background(Color.White.copy(0.1f))

@@ -278,52 +278,51 @@ private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
     }
 }
 
-// Device sleep-timeout presets: label -> milliseconds. Int.MAX_VALUE = "Never".
+// Device power-off (standby) presets: label -> milliseconds. -1 = "Never" (Android TV's own value).
+// This is Android TV's "Put device to sleep": the stick goes to standby and, with HDMI-CEC
+// auto-device-off on, sends the TV to standby too. (The screensaver start is a separate setting.)
+private const val NEVER = -1
 private val SLEEP_PRESETS: List<Pair<String, Int>> = listOf(
-    "30 sec" to 30_000,
-    "1 min" to 60_000,
     "5 min" to 300_000,
-    "10 min" to 600_000,
+    "15 min" to 900_000,
     "30 min" to 1_800_000,
-    "Never" to Int.MAX_VALUE,
+    "1 hour" to 3_600_000,
+    "2 hours" to 7_200_000,
+    "4 hours" to 14_400_000,
+    "Never" to NEVER,
 )
 
-/** Read the current device sleep timeout (ms): Settings.Secure first, Settings.System fallback. */
-private fun readSleepTimeout(context: Context): Int {
-    val resolver = context.contentResolver
-    runCatching { Settings.Secure.getInt(resolver, "sleep_timeout") }
-        .getOrNull()?.let { if (it != 0) return it }
-    runCatching { Settings.System.getInt(resolver, "screen_off_timeout") }
-        .getOrNull()?.let { if (it != 0) return it }
-    return 60_000
-}
+/** Current device-off timeout (ms) from Settings.Secure "sleep_timeout"; -1 = never. */
+private fun readSleepTimeout(context: Context): Int =
+    runCatching { Settings.Secure.getInt(context.contentResolver, "sleep_timeout") }
+        .getOrNull()?.takeIf { it != 0 } ?: 1_800_000
 
 /**
- * Write the sleep timeout to the system. Writes both Settings.Secure "sleep_timeout"
- * and Settings.System "screen_off_timeout" (devices honour one or the other). Returns
- * true if at least one write succeeded; false means WRITE_SECURE_SETTINGS isn't granted.
+ * Set when the DEVICE goes to standby (Settings.Secure "sleep_timeout", needs
+ * WRITE_SECURE_SETTINGS). The screensaver start ("screen_off_timeout") is left alone,
+ * except it's pulled in if it would otherwise start after the device is already off.
+ * Returns false if the permission isn't granted.
  */
 private fun applySleepTimeout(context: Context, ms: Int): Boolean {
     val resolver = context.contentResolver
-    var ok = false
     try {
         Settings.Secure.putInt(resolver, "sleep_timeout", ms)
-        ok = true
     } catch (e: SecurityException) {
-        Log.w("SettingsActivity", "Secure sleep_timeout write denied", e)
+        Log.w("SettingsActivity", "sleep_timeout write denied", e)
+        return false
     }
-    try {
-        Settings.System.putInt(resolver, "screen_off_timeout", ms)
-        ok = true
-    } catch (e: SecurityException) {
-        Log.w("SettingsActivity", "System screen_off_timeout write denied", e)
+    if (ms > 0) runCatching {
+        val screensaverAt = Settings.System.getInt(resolver, "screen_off_timeout")
+        if (screensaverAt > ms) Settings.System.putInt(resolver, "screen_off_timeout", ms)
     }
-    return ok
+    return true
 }
 
-/** Nearest preset label for an arbitrary ms value. */
+/** Preset label for a value: exact "Never", else nearest duration. */
 private fun sleepLabelFor(ms: Int): String =
-    SLEEP_PRESETS.minByOrNull { kotlin.math.abs(it.second.toLong() - ms.toLong()) }?.first ?: "1 min"
+    if (ms < 0) "Never"
+    else SLEEP_PRESETS.filter { it.second > 0 }
+        .minByOrNull { kotlin.math.abs(it.second.toLong() - ms.toLong()) }?.first ?: "30 min"
 
 /** A tappable row that cycles through sleep-timeout presets and writes them to the system. */
 @Composable
@@ -333,12 +332,7 @@ private fun SleepTimeoutRow() {
     val settings by rememberUiSettings()
 
     // Source of truth is the live system value; fall back to the last saved preset.
-    var ms by remember {
-        mutableStateOf(
-            readSleepTimeout(context).takeIf { it > 0 }
-                ?: settings.sleepTimeoutMs.takeIf { it > 0 } ?: 60_000,
-        )
-    }
+    var ms by remember { mutableStateOf(readSleepTimeout(context)) }
     var denied by remember {
         mutableStateOf(
             context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") !=
@@ -347,10 +341,10 @@ private fun SleepTimeoutRow() {
     }
 
     val label = sleepLabelFor(ms)
-    val subtitle = if (denied) {
-        "Can't change it — grant permission via adb"
-    } else {
-        "Screen turns off after $label of inactivity"
+    val subtitle = when {
+        denied -> "Can't change it — grant permission via adb"
+        ms < 0 -> "Device stays on"
+        else -> "Device and TV power off after $label idle"
     }
 
     CardRow(onClick = {
@@ -364,7 +358,7 @@ private fun SleepTimeoutRow() {
         }
     }) {
         Column(Modifier.weight(1f)) {
-            T("Sleep timeout", 17.sp, FontWeight.SemiBold)
+            T("Turn off device after", 17.sp, FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             T(subtitle, 13.sp, FontWeight.Normal, Muted)
         }
