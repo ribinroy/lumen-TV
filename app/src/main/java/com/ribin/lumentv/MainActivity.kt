@@ -343,16 +343,19 @@ private fun Dashboard() {
             WifiIcon(net, Modifier.size(15.dp))
         }
 
-        // content band, vertically centered
-        Row(
-            Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(start = 40.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // details row on top, full-width carousel below it — the block sits just above
+        // the dock and grows upward, so the carousel spans the full width from the left.
+        // Anchored from the TOP at a fixed offset below the header (logo / clock), so the
+        // title can never ride up into it regardless of title length or content height.
+        Column(
+            Modifier.align(Alignment.TopStart).fillMaxWidth().padding(top = 100.dp),
         ) {
-            Feature(hero, slideDir, configured, Modifier.weight(0.30f).height(150.dp))
+            Feature(hero, slideDir, configured,
+                Modifier.fillMaxWidth().height(110.dp).padding(start = 52.dp, end = 44.dp))
             if (media.isNotEmpty()) {
-                Spacer(Modifier.width(20.dp))
+                Spacer(Modifier.height(14.dp))
                 Rail(
-                    media, firstPoster, Modifier.weight(0.70f),
+                    media, firstPoster, Modifier.fillMaxWidth(),
                     onFocusItem = { index, item ->
                         slideDir = if (index >= heroIndex) 1 else -1
                         heroIndex = index
@@ -360,8 +363,6 @@ private fun Dashboard() {
                     },
                     onAmbient = { ambient = it },
                 )
-            } else {
-                Spacer(Modifier.weight(0.70f))
             }
         }
 
@@ -459,7 +460,7 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
             if (state != null) {
                 Txt(state.source.uppercase(), Color(0xFF8FB9FF), 10.sp, FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
-                Txt(state.title, Color.White, 32.sp, FontWeight.ExtraBold)
+                Txt(state.title, Color.White, 32.sp, FontWeight.ExtraBold, maxLines = 1)
                 Spacer(Modifier.height(8.dp))
                 Txt(listOfNotNull(state.year, state.subtitle).joinToString(" · "), Color(0xFFAEB6C4), 13.sp, FontWeight.Medium)
                 Spacer(Modifier.height(14.dp))
@@ -511,7 +512,7 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             // focused card rests at 40dp (clear of the fade); the card to its left ends
             // well inside the 40dp fade so it dissolves rather than showing a hard sliver.
-            contentPadding = PaddingValues(start = 40.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 52.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
         ) {
             itemsIndexed(items) { i, item ->
                 PosterCard(
@@ -522,9 +523,17 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
                 )
             }
         }
-        // left-edge gradient: cards scrolling off the left fade into the title side.
-        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(40.dp)
-            .background(Brush.horizontalGradient(listOf(Color(0xFF05070D), Color(0x0005070D)))))
+        // left-edge gradient: cards scrolling off the left fade out. matchParentSize so it
+        // never inflates the rail's height; the gradient is confined to the first 40dp.
+        // opaque over the strip where the previous card's edge sits (<~36dp), clearing
+        // just before the zoomed focused card's edge (~40dp).
+        val fadePx = with(LocalDensity.current) { 42.dp.toPx() }
+        Box(Modifier.matchParentSize().background(
+            Brush.horizontalGradient(
+                0f to Color(0xFF05070D), 0.72f to Color(0xF205070D), 1f to Color(0x0005070D),
+                startX = 0f, endX = fadePx,
+            ),
+        ))
     }
 }
 
@@ -548,7 +557,7 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
         spring(dampingRatio = 0.85f, stiffness = 500f), label = "cardW",
     )
     // snappy spring for the zoom; short tween for the focus rim fade
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, spring(dampingRatio = 0.7f, stiffness = 1100f), label = "scale")
+    val scale by animateFloatAsState(if (focused) 1.1f else 1f, spring(dampingRatio = 0.7f, stiffness = 1100f), label = "scale")
     val fa by animateFloatAsState(if (focused) 1f else 0f, tween(120), label = "rim")
     Box(
         modifier
@@ -566,11 +575,19 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
             val request = remember(item.posterUrl) {
                 ImageRequest.Builder(ctx).data(item.posterUrl).allowHardware(false).build()
             }
+            // once the poster loads, fade + gently zoom it in (settles 1.08x -> 1x)
+            // instead of popping in hard.
+            var loaded by remember(item.posterUrl) { mutableStateOf(false) }
+            val reveal by animateFloatAsState(if (loaded) 1f else 0f, tween(460), label = "reveal")
             SubcomposeAsyncImage(
                 model = request,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().clip(shape),
+                modifier = Modifier.fillMaxSize().clip(shape).graphicsLayer {
+                    alpha = reveal
+                    val s = 1.08f - 0.08f * reveal
+                    scaleX = s; scaleY = s
+                },
                 loading = { Shimmer(Modifier.fillMaxSize()) },
                 onSuccess = { state ->
                     (state.result.drawable as? BitmapDrawable)?.bitmap?.let { bmp ->
@@ -578,6 +595,7 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
                         // adopt the actual image ratio so the card matches what loaded
                         if (bmp.height > 0) cardAspect = (bmp.width.toFloat() / bmp.height).coerceIn(0.5f, 1.85f)
                     }
+                    loaded = true
                 },
             )
         }
@@ -810,11 +828,11 @@ private fun greeting(): String {
 }
 
 @Composable
-private fun Txt(text: String, color: Color, size: TextUnit, weight: FontWeight, modifier: Modifier = Modifier, shadow: Shadow? = null) {
+private fun Txt(text: String, color: Color, size: TextUnit, weight: FontWeight, modifier: Modifier = Modifier, shadow: Shadow? = null, maxLines: Int = 2) {
     androidx.compose.foundation.text.BasicText(
         text = text,
         modifier = modifier,
-        maxLines = 2,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         style = TextStyle(color = color, fontSize = size, fontWeight = weight, fontFamily = Manrope, shadow = shadow),
     )
