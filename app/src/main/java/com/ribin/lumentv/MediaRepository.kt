@@ -4,6 +4,30 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/**
+ * Shared OkHttp stack for the whole data layer. One dispatcher + one connection
+ * pool keeps thread and socket count low on the ~2 GB stick, instead of each
+ * client object spinning up its own. OkHttp recommends a single shared instance.
+ */
+internal object Http {
+    /** Default client: 8s connect/read timeouts. */
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+
+    /** Short-timeout probe for reachability checks; shares the pool + dispatcher. */
+    val probe: OkHttpClient = client.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .build()
+}
+
+/** Normalise a base URL: strip surrounding whitespace and any trailing slash. */
+internal fun String.trimUrl(): String = trim().trimEnd('/')
 
 /**
  * Continue Watching source. Pulls from configured Plex/Jellyfin backends and

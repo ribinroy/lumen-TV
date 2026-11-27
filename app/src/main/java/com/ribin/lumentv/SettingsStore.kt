@@ -33,8 +33,6 @@ object SettingsStore {
     private val PLEX_URL = stringPreferencesKey("plex_url")
     private val PLEX_TOKEN = stringPreferencesKey("plex_token")
 
-    private fun String.trimUrl(): String = trim().trimEnd('/')
-
     suspend fun read(context: Context): LumenConfig {
         val prefs = context.dataStore.data.first()
         return LumenConfig(

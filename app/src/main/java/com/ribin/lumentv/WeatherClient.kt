@@ -2,16 +2,11 @@ package com.ribin.lumentv
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 object WeatherClient {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client
 
     // Location auto-detected via IP (cached for the process), fallback Berlin.
     @Volatile private var cachedGeo: Pair<Double, Double>? = null

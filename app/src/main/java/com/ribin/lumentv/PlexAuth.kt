@@ -5,11 +5,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 /**
  * plex.tv PIN ("link") OAuth flow.
@@ -24,16 +22,10 @@ object PlexAuth {
     /** Stable, app-wide client identifier for plex.tv. */
     const val CLIENT_ID = "lumentv-6f3d9b2a-1e4c-4a8f-9c7d-2b5e8f1a3c6d"
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client
 
     /** Short-timeout client for probing candidate server connections. */
-    private val probe = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .build()
+    private val probe = Http.probe
 
     data class PlexPin(val id: Long, val code: String)
 

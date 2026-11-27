@@ -5,27 +5,20 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+
+/** Shared Jellyfin identity header + JSON media type (used by client + auth). */
+internal const val JELLYFIN_AUTH_HEADER =
+    "MediaBrowser Client=\"LumenTV\", Device=\"AndroidTV\", DeviceId=\"lumentv\", Version=\"0.1\""
+internal val JELLYFIN_JSON = "application/json; charset=utf-8".toMediaType()
 
 /** Minimal Jellyfin client: authenticate + Continue Watching ("Resume"). */
 object JellyfinClient {
     private const val TAG = "JellyfinClient"
 
-    private const val AUTH_HEADER =
-        "MediaBrowser Client=\"LumenTV\", Device=\"AndroidTV\", DeviceId=\"lumentv\", Version=\"0.1\""
-
-    private val JSON = "application/json; charset=utf-8".toMediaType()
-
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    private fun String.trimUrl(): String = trim().trimEnd('/')
+    private val http = Http.client
 
     /** POST /Users/AuthenticateByName → (accessToken, userId). */
     suspend fun authenticate(
@@ -39,11 +32,11 @@ object JellyfinClient {
                 .put("Username", user)
                 .put("Pw", pass)
                 .toString()
-                .toRequestBody(JSON)
+                .toRequestBody(JELLYFIN_JSON)
             val req = Request.Builder()
                 .url("$base/Users/AuthenticateByName")
                 .header("Content-Type", "application/json")
-                .header("X-Emby-Authorization", AUTH_HEADER)
+                .header("X-Emby-Authorization", JELLYFIN_AUTH_HEADER)
                 .post(body)
                 .build()
             http.newCall(req).execute().use { resp ->

@@ -4,15 +4,12 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.util.concurrent.TimeUnit
 
 /**
  * Jellyfin easy-setup auth: Quick Connect (code pairing, no password) plus LAN
@@ -21,22 +18,12 @@ import java.util.concurrent.TimeUnit
 object JellyfinAuth {
     private const val TAG = "JellyfinAuth"
 
-    private const val AUTH_HEADER =
-        "MediaBrowser Client=\"LumenTV\", Device=\"AndroidTV\", DeviceId=\"lumentv\", Version=\"0.1\""
-
-    private val JSON = "application/json; charset=utf-8".toMediaType()
-
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    private fun String.trimUrl(): String = trim().trimEnd('/')
+    private val http = Http.client
 
     data class JfQuick(val secret: String, val code: String)
 
     private fun Request.Builder.jfHeaders(): Request.Builder = this
-        .header("X-Emby-Authorization", AUTH_HEADER)
+        .header("X-Emby-Authorization", JELLYFIN_AUTH_HEADER)
         .header("Accept", "application/json")
 
     /** GET /QuickConnect/Enabled → whether the server allows Quick Connect. */
@@ -101,7 +88,7 @@ object JellyfinAuth {
                     JSONObject(text).optBoolean("Authenticated", false)
                 }
                 if (authenticated) {
-                    val body = JSONObject().put("Secret", secret).toString().toRequestBody(JSON)
+                    val body = JSONObject().put("Secret", secret).toString().toRequestBody(JELLYFIN_JSON)
                     val authReq = Request.Builder()
                         .url("$base/Users/AuthenticateWithQuickConnect")
                         .header("Content-Type", "application/json")

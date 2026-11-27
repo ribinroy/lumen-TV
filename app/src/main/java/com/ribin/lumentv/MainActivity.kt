@@ -471,9 +471,21 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
         val gapPx = with(density) { 16.dp.toPx() }
         val startPadPx = with(density) { 24.dp.toPx() }
         val columns = maxOf(1, floor((constraints.maxWidth - startPadPx) / (cardPx + gapPx)).toInt())
-        LaunchedEffect(focusedIndex, columns) {
-            val pageStart = (focusedIndex / columns) * columns
-            runCatching { listState.animateScrollToItem(pageStart) }
+        // Slide the visible window ONE card at a time: when focus steps past either
+        // edge, the window shifts by a single item (next pops in, far one pops out),
+        // instead of jumping a whole page. Snapping to a whole item keeps cards whole.
+        var windowStart by remember { mutableStateOf(0) }
+        LaunchedEffect(focusedIndex, columns, items.size) {
+            val maxStart = maxOf(0, items.size - columns)
+            val newStart = when {
+                focusedIndex < windowStart -> focusedIndex
+                focusedIndex > windowStart + columns - 1 -> focusedIndex - columns + 1
+                else -> windowStart
+            }.coerceIn(0, maxStart)
+            if (newStart != windowStart || listState.firstVisibleItemIndex != newStart) {
+                windowStart = newStart
+                runCatching { listState.animateScrollToItem(newStart) }
+            }
         }
         LazyRow(
             state = listState,

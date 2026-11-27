@@ -195,6 +195,18 @@ private fun ClearLayer(w: Float, h: Float) {
             }
         }
     }
+    // Hoisted once: a single ray silhouette that all 16 sunburst rays reuse under
+    // rotation, so the (continuously animating) sun allocates zero Paths per frame
+    // — this runs forever behind the dashboard, so it matters most on low-RAM GPUs.
+    val sunRay = remember(w, h) {
+        val s = Offset(w * 0.9f, -h * 0.03f)
+        val len = (w + h) * 1.25f
+        val hw = 3.2f
+        Path().apply {
+            moveTo(s.x - hw, s.y); lineTo(s.x + hw, s.y)
+            lineTo(s.x + hw * 2.2f, s.y + len); lineTo(s.x - hw * 2.2f, s.y + len); close()
+        }
+    }
     var demoVariant by remember { mutableStateOf(0) }
     if (SUN_DEMO) {
         LaunchedEffect(Unit) { while (true) { delay(7000); demoVariant = (demoVariant + 1) % 3 } }
@@ -238,13 +250,8 @@ private fun ClearLayer(w: Float, h: Float) {
                     val count = 16
                     for (i in 0 until count) {
                         rotate(degrees = i * (360f / count), pivot = sun) {
-                            val hw = 3.2f
                             val a = 0.038f * (0.8f + 0.2f * sin(time * 0.7f + i).toFloat())
-                            val ray = Path().apply {
-                                moveTo(sun.x - hw, sun.y); lineTo(sun.x + hw, sun.y)
-                                lineTo(sun.x + hw * 2.2f, sun.y + rayLen); lineTo(sun.x - hw * 2.2f, sun.y + rayLen); close()
-                            }
-                            drawPath(ray, brush = Brush.verticalGradient(
+                            drawPath(sunRay, brush = Brush.verticalGradient(
                                 listOf(Color(0xFFFFE8BE).copy(alpha = a), Color.Transparent),
                                 startY = sun.y, endY = sun.y + rayLen * 0.66f))
                         }

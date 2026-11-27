@@ -4,21 +4,20 @@ import android.util.Log
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 /** Minimal Plex client: the "On Deck" (Continue Watching) rail. */
 object PlexClient {
     private const val TAG = "PlexClient"
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client
 
-    private fun String.trimUrl(): String = trim().trimEnd('/')
+    // machineIdentifier is stable per server, so cache it per (base, token):
+    // onDeck() runs on every resume + every 5 min and must NOT re-GET /identity
+    // each time. Only successful lookups are cached, so a failure retries later.
+    @Volatile private var cachedMachineId: String? = null
+    @Volatile private var cachedMachineKey: String? = null
 
     /** GET /library/onDeck → Continue Watching items. */
     suspend fun onDeck(
@@ -48,8 +47,22 @@ object PlexClient {
         }
     }
 
-    /** Server machineIdentifier (for building app.plex.tv deep links). */
-    private fun machineId(base: String, token: String): String? = runCatching {
+    /**
+     * Server machineIdentifier (for building app.plex.tv deep links), cached per
+     * (base, token) so it is fetched once rather than on every onDeck() refresh.
+     */
+    private fun machineId(base: String, token: String): String? {
+        val key = "$base\u0000$token"
+        if (cachedMachineKey == key) return cachedMachineId
+        val fetched = fetchMachineId(base, token)
+        if (fetched != null) {
+            cachedMachineId = fetched
+            cachedMachineKey = key
+        }
+        return fetched
+    }
+
+    private fun fetchMachineId(base: String, token: String): String? = runCatching {
         val req = Request.Builder().url("$base/identity")
             .header("Accept", "application/json").header("X-Plex-Token", token).build()
         http.newCall(req).execute().use { resp ->
