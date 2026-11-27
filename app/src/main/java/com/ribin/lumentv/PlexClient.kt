@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONObject
 
@@ -19,11 +20,15 @@ object PlexClient {
     @Volatile private var cachedMachineId: String? = null
     @Volatile private var cachedMachineKey: String? = null
 
-    /** GET /library/onDeck → Continue Watching items. */
-    suspend fun onDeck(
+    /** GET /library/onDeck → Continue Watching items (empty on any failure). */
+    suspend fun onDeck(baseUrl: String, token: String): List<MediaItem> =
+        onDeckResult(baseUrl, token).getOrElse { emptyList() }
+
+    /** Like [onDeck] but reports failures (used by Setup to validate a server/token). */
+    suspend fun onDeckResult(
         baseUrl: String,
         token: String,
-    ): List<MediaItem> = withContext(Dispatchers.IO) {
+    ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val base = baseUrl.trimUrl()
             val req = Request.Builder()
@@ -33,7 +38,7 @@ object PlexClient {
                 .build()
             val machineId = machineId(base, token)
             http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("onDeck failed: HTTP ${resp.code}")
                 val container = JSONObject(text).optJSONObject("MediaContainer")
                 val metadata = container?.optJSONArray("Metadata") ?: return@use emptyList()
@@ -41,10 +46,7 @@ object PlexClient {
                     runCatching { parseItem(base, token, machineId, metadata.getJSONObject(i)) }.getOrNull()
                 }
             }
-        }.getOrElse {
-            Log.w(TAG, "onDeck failed", it)
-            emptyList()
-        }
+        }.onFailure { Log.w(TAG, "onDeck failed", it) }
     }
 
     /**
@@ -67,10 +69,25 @@ object PlexClient {
             .header("Accept", "application/json").header("X-Plex-Token", token).build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            JSONObject(resp.body?.string().orEmpty()).optJSONObject("MediaContainer")
+            JSONObject(resp.limitedBody()).optJSONObject("MediaContainer")
                 ?.optString("machineIdentifier")?.ifBlank { null }
         }
     }.getOrNull()
+
+    private fun posterUrl(base: String, thumb: String): String? {
+        if (thumb.isBlank()) return null
+        val server = base.toHttpUrlOrNull() ?: return null
+        val original = server.resolve(thumb) ?: return null
+        if (original.host != server.host || original.port != server.port) return null
+        return server.newBuilder()
+            .addPathSegments("photo/:/transcode")
+            .addQueryParameter("width", "320")
+            .addQueryParameter("height", "480")
+            .addQueryParameter("minSize", "1")
+            .addQueryParameter("upscale", "0")
+            .addQueryParameter("url", original.encodedPath + (original.encodedQuery?.let { "?$it" } ?: ""))
+            .build().toString()
+    }
 
     private fun parseItem(base: String, token: String, machineId: String?, obj: JSONObject): MediaItem {
         val id = obj.optString("ratingKey").ifBlank { obj.optString("key") }
@@ -105,12 +122,16 @@ object PlexClient {
         val progress = (if (duration > 0L) viewOffset.toDouble() / duration.toDouble() else 0.0)
             .toFloat().coerceIn(0f, 1f)
 
+        // Poster via Plex's photo transcoder (a ~poster-sized JPEG instead of the full-res
+        // original — less to download/decode on the stick). Resolved against the server
+        // and required to stay on the same host; the token goes in a header, not the URL.
         val thumb = obj.optString("thumb")
-        val posterUrl = if (thumb.isNotBlank()) "$base$thumb?X-Plex-Token=$token" else null
+        val posterUrl = posterUrl(base, thumb)
 
         val key = obj.optString("key")
         val deepLink = if (machineId != null && key.isNotBlank()) {
-            "https://app.plex.tv/desktop/#!/server/$machineId/details?key=" + android.net.Uri.encode(key)
+            "https://app.plex.tv/desktop/#!/server/${android.net.Uri.encode(machineId)}/details?key=" +
+                android.net.Uri.encode(key)
         } else null
 
         return MediaItem(
@@ -125,6 +146,9 @@ object PlexClient {
             source = "Plex",
             launchPackage = "com.plexapp.android",
             deepLink = deepLink,
+            isEpisode = isEpisode,
+            posterHeaders = if (posterUrl != null) mapOf("X-Plex-Token" to token) else emptyMap(),
+            origin = Origin.PLEX,
         )
     }
 }

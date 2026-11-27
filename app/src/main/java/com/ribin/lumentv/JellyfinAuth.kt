@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -22,6 +23,9 @@ object JellyfinAuth {
 
     data class JfQuick(val secret: String, val code: String)
 
+    /** A server that answered LAN discovery. */
+    data class Server(val url: String, val name: String)
+
     private fun Request.Builder.jfHeaders(): Request.Builder = this
         .header("X-Emby-Authorization", JELLYFIN_AUTH_HEADER)
         .header("Accept", "application/json")
@@ -35,7 +39,7 @@ object JellyfinAuth {
                 .jfHeaders()
                 .build()
             http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.limitedBody()
                 resp.isSuccessful && text.trim().equals("true", ignoreCase = true)
             }
         }.getOrElse {
@@ -53,7 +57,7 @@ object JellyfinAuth {
                 .jfHeaders()
                 .build()
             http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("initiate failed: HTTP ${resp.code}")
                 val obj = JSONObject(text)
                 val secret = obj.optString("Secret")
@@ -78,12 +82,12 @@ object JellyfinAuth {
             val deadline = System.currentTimeMillis() + timeoutMs
             while (true) {
                 val connectReq = Request.Builder()
-                    .url("$base/QuickConnect/Connect?Secret=$secret")
+                    .url("$base/QuickConnect/Connect?Secret=${android.net.Uri.encode(secret)}")
                     .get()
                     .jfHeaders()
                     .build()
                 val authenticated = http.newCall(connectReq).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
+                    val text = resp.limitedBody()
                     if (!resp.isSuccessful) error("Connect failed: HTTP ${resp.code}")
                     JSONObject(text).optBoolean("Authenticated", false)
                 }
@@ -96,7 +100,7 @@ object JellyfinAuth {
                         .post(body)
                         .build()
                     return@runCatching http.newCall(authReq).execute().use { resp ->
-                        val text = resp.body?.string().orEmpty()
+                        val text = resp.limitedBody()
                         if (!resp.isSuccessful) error("AuthenticateWithQuickConnect: HTTP ${resp.code}")
                         val json = JSONObject(text)
                         val token = json.getString("AccessToken")
@@ -114,11 +118,13 @@ object JellyfinAuth {
 
     /**
      * Jellyfin LAN discovery: UDP-broadcast "who is JellyfinServer?" on :7359 and
-     * collect the base URLs servers reply with. De-duped; failures → empty list.
+     * collect the servers that reply. A reply only counts if the Address it advertises
+     * points at the host that actually sent it (so another device on the LAN can't
+     * redirect us to an arbitrary URL). De-duped; failures → empty list.
      */
-    suspend fun discoverServers(): List<String> = withContext(Dispatchers.IO) {
+    suspend fun discoverServers(): List<Server> = withContext(Dispatchers.IO) {
         runCatching {
-            val found = LinkedHashSet<String>()
+            val found = LinkedHashMap<String, Server>()
             DatagramSocket().use { socket ->
                 socket.broadcast = true
                 socket.soTimeout = 500
@@ -136,16 +142,30 @@ object JellyfinAuth {
                         continue
                     }
                     val reply = String(packet.data, 0, packet.length)
-                    val address = runCatching {
-                        JSONObject(reply).optString("Address")
-                    }.getOrDefault("")
-                    if (address.isNotBlank()) found += address.trimUrl()
+                    val json = runCatching { JSONObject(reply) }.getOrNull() ?: continue
+                    val address = json.optString("Address").trimUrl()
+                    val host = address.toHttpUrlOrNull()?.host ?: continue
+                    val sender = packet.address?.hostAddress ?: continue
+                    if (!sameHost(host, sender)) {
+                        Log.w(TAG, "ignoring discovery reply: $address advertised by $sender")
+                        continue
+                    }
+                    val name = json.optString("Name").ifBlank { host }
+                    found[address] = Server(address, name)
                 }
             }
-            found.toList()
+            found.values.toList()
         }.getOrElse {
             Log.w(TAG, "discoverServers failed", it)
             emptyList()
         }
+    }
+
+    /** Advertised host == the packet's sender (literal IP, or a name resolving to it). */
+    private fun sameHost(advertised: String, sender: String): Boolean {
+        if (advertised.equals(sender, ignoreCase = true)) return true
+        return runCatching {
+            InetAddress.getAllByName(advertised).any { it.hostAddress == sender }
+        }.getOrDefault(false)
     }
 }

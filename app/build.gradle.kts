@@ -30,18 +30,26 @@ val appVersionCode: Int = versionValue("VERSION_CODE", "1").toInt()
 // ---------------------------------------------------------------------------
 // Release signing (opt-in)
 // ---------------------------------------------------------------------------
-// Only wired up when a keystore path is provided via Gradle property or env var,
-// so a bare `assembleRelease` and every `assembleDebug` keep working without it.
-// Accepted keys (Gradle property first, then env var):
-//   LUMEN_KEYSTORE   - path to the .jks/.keystore file
+// Only wired up when a keystore is available, so a bare `assembleRelease` and every
+// `assembleDebug` keep working without it. Accepted keys, looked up in order:
+// Gradle property, env var (CI), then the local untracked app/keystore/signing.properties
+// (gitignored — never commit it):
+//   LUMEN_KEYSTORE   - path to the .jks/.keystore file (relative = repo root)
 //   LUMEN_KS_PASS    - keystore (store) password
 //   LUMEN_KEY_ALIAS  - key alias
 //   LUMEN_KEY_PASS   - key password
-fun signingValue(key: String): String? =
-    (project.findProperty(key) as String?) ?: System.getenv(key)
+val localSigning = Properties().apply {
+    val f = rootProject.file("app/keystore/signing.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
 
-val releaseKeystorePath: String? = signingValue("LUMEN_KEYSTORE")
-val hasReleaseSigning: Boolean = releaseKeystorePath?.let { file(it).exists() } == true
+fun signingValue(key: String): String? =
+    (project.findProperty(key) as String?) ?: System.getenv(key) ?: localSigning.getProperty(key)
+
+val releaseKeystoreFile: File? = signingValue("LUMEN_KEYSTORE")?.let { path ->
+    File(path).let { if (it.isAbsolute) it else rootProject.file(path) }
+}
+val hasReleaseSigning: Boolean = releaseKeystoreFile?.exists() == true
 
 android {
     namespace = "com.ribin.lumentv"
@@ -53,6 +61,9 @@ android {
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersionName
+        // Public repo the in-app updater checks for releases (owner/repo). The code repo
+        // stays private; CI publishes signed APKs here (see RELEASING.md).
+        buildConfigField("String", "UPDATE_REPO", "\"ribinroy/lumen-TV-releases\"")
     }
 
     signingConfigs {
@@ -60,7 +71,7 @@ android {
         // back to debug signing (below) so the APK is still installable.
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(releaseKeystorePath!!)
+                storeFile = releaseKeystoreFile
                 storePassword = signingValue("LUMEN_KS_PASS")
                 keyAlias = signingValue("LUMEN_KEY_ALIAS")
                 keyPassword = signingValue("LUMEN_KEY_PASS")
@@ -70,9 +81,10 @@ android {
 
     buildTypes {
         getByName("release") {
-            // Keep minification off for now (reliability first). Can be enabled
-            // later with proguard keep rules — see RELEASING.md / proguard-rules.pro.
-            isMinifyEnabled = false
+            // R8 code shrinking + resource shrinking for release only (keep rules in
+            // proguard-rules.pro). Debug stays unminified for fast incremental builds.
+            isMinifyEnabled = true
+            isShrinkResources = true
             isDebuggable = false
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
@@ -88,6 +100,12 @@ android {
         }
         getByName("debug") {
             isMinifyEnabled = false
+            // The stick runs this debug-signed build day to day. Non-debuggable lets ART
+            // AOT-compile it (speed-profile + the bundled Compose baseline profiles) instead
+            // of JIT-only interpreted debug mode — cold start drops by seconds. Still signed
+            // with the debug key, so `adb install -r` keeps upgrading in place (no data loss).
+            // Flip back to true temporarily if you need to attach a debugger / run-as.
+            isDebuggable = false
         }
     }
 
@@ -96,7 +114,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
@@ -108,6 +129,9 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
+    // Installs the Compose/AndroidX baseline profiles on first run so ART AOT-compiles
+    // the hot startup paths (needs a non-debuggable build to take effect).
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")

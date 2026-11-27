@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -73,13 +74,6 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
-private val Manrope = FontFamily(
-    Font(R.font.manrope_regular, FontWeight.Normal),
-    Font(R.font.manrope_medium, FontWeight.Medium),
-    Font(R.font.manrope_semibold, FontWeight.SemiBold),
-    Font(R.font.manrope_bold, FontWeight.Bold),
-    Font(R.font.manrope_extrabold, FontWeight.ExtraBold),
-)
 
 private val Accent = Color(0xFF8FB9FF)
 private val OnColor = Color(0xFF63D6A0)
@@ -101,7 +95,7 @@ private fun SettingsScreen() {
     val settings by rememberUiSettings()
 
     val apps by produceState<List<AppEntry>?>(initialValue = null) {
-        value = withContext(Dispatchers.IO) { loadLauncherApps(context.packageManager) }
+        value = withContext(Dispatchers.IO) { loadLauncherApps(context) }
     }
 
     val orderedApps = remember(apps, settings.appOrder) {
@@ -166,6 +160,17 @@ private fun SettingsScreen() {
 
             item {
                 Spacer(Modifier.height(22.dp))
+                SectionLabel("Sound")
+            }
+            item {
+                ToggleRow("Navigation sound", "Soft chime when moving between items", settings.navSound) {
+                    scope.launch { UiPrefs.setNavSound(context, it) }
+                }
+            }
+            item { SoundVolumeRow(enabled = settings.navSound, level = settings.navSoundLevel) }
+
+            item {
+                Spacer(Modifier.height(22.dp))
                 SectionLabel("Connections")
             }
             item {
@@ -179,6 +184,12 @@ private fun SettingsScreen() {
                 SectionLabel("Device")
             }
             item { SleepTimeoutRow() }
+
+            item {
+                Spacer(Modifier.height(22.dp))
+                SectionLabel("About")
+            }
+            item { UpdateRow() }
 
             item {
                 Spacer(Modifier.height(22.dp))
@@ -297,25 +308,30 @@ private fun readSleepTimeout(context: Context): Int =
     runCatching { Settings.Secure.getInt(context.contentResolver, "sleep_timeout") }
         .getOrNull()?.takeIf { it != 0 } ?: 1_800_000
 
+private enum class SleepWrite { OK, DENIED, SCREENSAVER_NOT_ADJUSTED }
+
 /**
  * Set when the DEVICE goes to standby (Settings.Secure "sleep_timeout", needs
  * WRITE_SECURE_SETTINGS). The screensaver start ("screen_off_timeout") is left alone,
- * except it's pulled in if it would otherwise start after the device is already off.
- * Returns false if the permission isn't granted.
+ * except it's pulled in if it would otherwise start after the device is already off —
+ * if that second write fails it's reported instead of silently ignored.
  */
-private fun applySleepTimeout(context: Context, ms: Int): Boolean {
+private fun applySleepTimeout(context: Context, ms: Int): SleepWrite {
     val resolver = context.contentResolver
     try {
         Settings.Secure.putInt(resolver, "sleep_timeout", ms)
     } catch (e: SecurityException) {
         Log.w("SettingsActivity", "sleep_timeout write denied", e)
-        return false
+        return SleepWrite.DENIED
     }
-    if (ms > 0) runCatching {
-        val screensaverAt = Settings.System.getInt(resolver, "screen_off_timeout")
-        if (screensaverAt > ms) Settings.System.putInt(resolver, "screen_off_timeout", ms)
+    if (ms > 0) {
+        val ok = runCatching {
+            val screensaverAt = Settings.System.getInt(resolver, "screen_off_timeout")
+            if (screensaverAt > ms) Settings.System.putInt(resolver, "screen_off_timeout", ms) else true
+        }.onFailure { Log.w("SettingsActivity", "screen_off_timeout write failed", it) }.getOrDefault(false)
+        if (!ok) return SleepWrite.SCREENSAVER_NOT_ADJUSTED
     }
-    return true
+    return SleepWrite.OK
 }
 
 /** Preset label for a value: exact "Never", else nearest duration. */
@@ -328,10 +344,8 @@ private fun sleepLabelFor(ms: Int): String =
 @Composable
 private fun SleepTimeoutRow() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val settings by rememberUiSettings()
 
-    // Source of truth is the live system value; fall back to the last saved preset.
+    // Source of truth is the live system value (Settings.Secure "sleep_timeout").
     var ms by remember { mutableStateOf(readSleepTimeout(context)) }
     var denied by remember {
         mutableStateOf(
@@ -340,9 +354,11 @@ private fun SleepTimeoutRow() {
         )
     }
 
+    var screensaverWarn by remember { mutableStateOf(false) }
     val label = sleepLabelFor(ms)
     val subtitle = when {
         denied -> "Can't change it — grant permission via adb"
+        screensaverWarn -> "Set — but the screensaver delay couldn't be shortened to match"
         ms < 0 -> "Device stays on"
         else -> "Device and TV power off after $label idle"
     }
@@ -350,17 +366,64 @@ private fun SleepTimeoutRow() {
     CardRow(onClick = {
         val curIdx = SLEEP_PRESETS.indexOfFirst { it.first == label }.coerceAtLeast(0)
         val next = SLEEP_PRESETS[(curIdx + 1) % SLEEP_PRESETS.size]
-        val wrote = applySleepTimeout(context, next.second)
-        denied = !wrote
-        if (wrote) {
-            ms = next.second
-            scope.launch { UiPrefs.setSleepTimeoutMs(context, next.second) }
-        }
+        val result = applySleepTimeout(context, next.second)
+        denied = result == SleepWrite.DENIED
+        screensaverWarn = result == SleepWrite.SCREENSAVER_NOT_ADJUSTED
+        if (!denied) ms = next.second
     }) {
         Column(Modifier.weight(1f)) {
             T("Turn off device after", 17.sp, FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             T(subtitle, 13.sp, FontWeight.Normal, Muted)
+        }
+        Spacer(Modifier.width(16.dp))
+        ValuePill(label)
+    }
+}
+
+/** "LumenTV x.y.z" + check / download / install updates from GitHub Releases. */
+@Composable
+private fun UpdateRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by Updater.state.collectAsState()
+    val busy = state is Updater.State.Checking || state is Updater.State.Downloading || state is Updater.State.Installing
+    CardRow(onClick = { if (!busy) scope.launch { Updater.primaryAction(context) } }) {
+        Column(Modifier.weight(1f)) {
+            T("Check for updates", 17.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            T(Updater.describe(state), 13.sp, FontWeight.Normal, Muted)
+        }
+        Spacer(Modifier.width(16.dp))
+        ValuePill("v${Updater.currentVersion}")
+    }
+}
+
+/** Cycles Low → Medium → High and plays the chime at the new level as a preview. */
+@Composable
+private fun SoundVolumeRow(enabled: Boolean, level: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pool = remember {
+        android.media.SoundPool.Builder().setMaxStreams(2).setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+        ).build()
+    }
+    val soundId = remember { pool.load(context, R.raw.nav_move, 1) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { pool.release() } }
+    val label = level.replaceFirstChar { it.uppercase() }
+    CardRow(onClick = {
+        val next = NAV_SOUND_LEVELS[(NAV_SOUND_LEVELS.indexOf(level) + 1) % NAV_SOUND_LEVELS.size]
+        val v = navSoundVolume(next)
+        runCatching { pool.play(soundId, v, v, 1, 0, 1f) }
+        scope.launch { UiPrefs.setNavSoundLevel(context, next) }
+    }) {
+        Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.5f)) {
+            T("Sound volume", 17.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            T(if (enabled) "Loudness of the navigation chime" else "Navigation sound is off", 13.sp, FontWeight.Normal, Muted)
         }
         Spacer(Modifier.width(16.dp))
         ValuePill(label)
@@ -480,22 +543,15 @@ private fun T(
     )
 }
 
-/** Query LEANBACK + standard launcher apps, dedupe by package, skip our own package. */
-private fun loadLauncherApps(pm: PackageManager): List<AppEntry> {
-    val seen = LinkedHashMap<String, AppEntry>()
-    val intents = listOf(
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER),
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
-    )
-    for (intent in intents) {
-        for (ri in pm.queryIntentActivities(intent, 0)) {
-            val pkg = ri.activityInfo?.packageName ?: continue
-            if (pkg == "com.ribin.lumentv") continue
-            if (seen.containsKey(pkg)) continue
-            val label = ri.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
-            val icon: ImageBitmap? = runCatching { ri.loadIcon(pm)?.toBitmap()?.asImageBitmap() }.getOrNull()
-            seen[pkg] = AppEntry(packageName = pkg, label = label, icon = icon)
-        }
+/** Launchable apps (shared query with the dock) with sized icons (not full-res bitmaps). */
+private fun loadLauncherApps(context: Context): List<AppEntry> {
+    val pm = context.packageManager
+    return queryLauncherActivities(context).map { (ri, _) ->
+        val pkg = ri.activityInfo.packageName
+        val label = ri.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
+        val icon: ImageBitmap? = runCatching {
+            ri.loadIcon(pm)?.toBitmap(APP_ICON_PX, APP_ICON_PX)?.asImageBitmap()
+        }.getOrNull()
+        AppEntry(packageName = pkg, label = label, icon = icon)
     }
-    return seen.values.toList()
 }

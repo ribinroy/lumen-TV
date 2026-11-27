@@ -1,36 +1,46 @@
-# ProGuard / R8 rules for LumenTV.
+# ProGuard / R8 rules for LumenTV (release buildType: minify + shrinkResources).
 #
-# NOTE: release builds currently set `isMinifyEnabled = false`, so these rules
-# are inert right now. They are kept here so that enabling minification later is
-# a one-line change in app/build.gradle.kts. If you flip minify on, verify the
-# Plex/Jellyfin JSON parsing and image loading still work, since reflection-based
-# libraries need keep rules.
+# Most libraries we use ship their own consumer rules inside the AAR/JAR
+# (Compose, AndroidX, DataStore, Coil, OkHttp, kotlinx.coroutines,
+# kotlinx.serialization, profileinstaller), so this file only needs what is
+# specific to LumenTV plus a few defensive extras.
 
-# --- kotlinx.serialization ---------------------------------------------------
-# Keep @Serializable classes and their generated serializers.
--keepattributes *Annotation*, InnerClasses
--dontnote kotlinx.serialization.**
+# Readable stack traces from release crashes.
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
+-renamesourcefileattribute SourceFile
+
+# --- LumenTV ------------------------------------------------------------------
+# No reflection on our own classes: org.json is parsed by hand, DataStore keys
+# are plain strings, activities are kept via the manifest. Nothing to keep here.
+
+# --- org.json -----------------------------------------------------------------
+# Part of the Android framework (android.jar), never bundled — nothing to keep.
+
+# --- kotlinx.serialization (plugin applied; keep generated serializers if used) --
 -keepclassmembers class **$$serializer { *; }
 -keepclasseswithmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.ribin.lumentv.**$$serializer { *; }
--keepclassmembers class com.ribin.lumentv.** {
-    *** Companion;
-}
--keep class com.ribin.lumentv.** { *; }
+-dontnote kotlinx.serialization.**
 
-# --- OkHttp ------------------------------------------------------------------
--dontwarn okhttp3.**
--dontwarn okio.**
+# --- OkHttp / Okio -----------------------------------------------------------
+# OkHttp optionally probes these TLS providers via reflection; they are absent.
+-dontwarn okhttp3.internal.platform.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
 
-# --- Coil --------------------------------------------------------------------
+# --- Coil ---------------------------------------------------------------------
 -dontwarn coil.**
 
-# --- Kotlin coroutines -------------------------------------------------------
+# --- Kotlin coroutines ---------------------------------------------------------
+# (consumer rules ship with kotlinx-coroutines-android; kept for safety)
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
+
+# --- DataStore (protobuf-lite inside datastore-preferences) ---------------------
+-keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite {
+    <fields>;
+}

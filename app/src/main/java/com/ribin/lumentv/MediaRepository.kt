@@ -1,10 +1,12 @@
 package com.ribin.lumentv
 
 import android.content.Context
-import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -13,10 +15,17 @@ import java.util.concurrent.TimeUnit
  * client object spinning up its own. OkHttp recommends a single shared instance.
  */
 internal object Http {
-    /** Default client: 8s connect/read timeouts. */
+    /**
+     * Default client: 8s connect/read timeouts, 15s overall per call. The cleartext guard
+     * runs as an application interceptor (fail before connecting) AND a network
+     * interceptor (also catches https -> http redirects).
+     */
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .addInterceptor(CleartextGuard)
+        .addNetworkInterceptor(CleartextGuard)
         .build()
 
     /** Short-timeout probe for reachability checks; shares the pool + dispatcher. */
@@ -26,20 +35,60 @@ internal object Http {
         .build()
 }
 
+/**
+ * S4: plain http:// is only allowed to LAN / private hosts (the user's Plex/Jellyfin
+ * box). Anything public must be https, so tokens can't leak over the internet.
+ */
+internal object CleartextGuard : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val url = chain.request().url
+        if (!url.isHttps && !isPrivateHost(url.host)) {
+            throw IOException("Blocked cleartext HTTP to public host ${url.host}")
+        }
+        return chain.proceed(chain.request())
+    }
+}
+
+/** True for LAN/loopback/link-local addresses and local-only hostnames. */
+internal fun isPrivateHost(rawHost: String): Boolean {
+    val host = rawHost.lowercase().trim().removePrefix("[").removeSuffix("]")
+    if (host.isEmpty()) return false
+    if (host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") ||
+        host.endsWith(".home.arpa")) return true
+    val v4 = host.split('.')
+    if (v4.size == 4 && v4.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
+        val a = v4[0].toInt(); val b = v4[1].toInt()
+        return a == 10 || a == 127 ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            (a == 169 && b == 254)
+    }
+    if (host.contains(':')) { // IPv6 literal
+        return host == "::1" || host.startsWith("fc") || host.startsWith("fd") ||
+            host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb")
+    }
+    // a bare hostname with no dots (e.g. "nas") only resolves on the LAN
+    return !host.contains('.')
+}
+
+/** Read a (JSON) response body, refusing anything over [max] bytes (S5c). */
+internal fun Response.limitedBody(max: Long = 2L * 1024 * 1024): String {
+    val src = body?.source() ?: return ""
+    if (src.request(max + 1)) throw IOException("Response too large")
+    return src.buffer.readUtf8()
+}
+
 /** Normalise a base URL: strip surrounding whitespace and any trailing slash. */
 internal fun String.trimUrl(): String = trim().trimEnd('/')
 
 /**
- * Continue Watching source. Pulls from configured Plex/Jellyfin backends and
- * falls back to a small sample so the rail is never empty.
+ * Continue Watching source: configured Plex/Jellyfin backends plus Android TV's
+ * system Watch Next list. Empty when nothing is available.
  */
 object MediaRepository {
-    const val SHOW_SAMPLE = true
-
     /**
-     * Reads saved backend config and fetches Continue Watching from Jellyfin
-     * and/or Plex concurrently. If nothing is configured — or every backend
-     * returns nothing — the sample list is returned so the UI stays populated.
+     * Reads saved backend config and fetches Continue Watching from Jellyfin,
+     * Plex and Watch Next concurrently. Failed sources contribute nothing.
      */
     suspend fun loadContinueWatching(context: Context): List<MediaItem> {
         val config = SettingsStore.read(context)
@@ -70,8 +119,9 @@ object MediaRepository {
         val watchNextOnly = watchNext.filter { it.title.normalizeTitle() !in apiTitles }
 
         // API items first (richer metadata/art), then remaining Watch Next
-        // (already sorted most-recently-engaged first).
-        return apiItems + watchNextOnly
+        // (already sorted most-recently-engaged first), minus rows the user removed.
+        val hidden = UiPrefs.read(context).hiddenWatchNext
+        return (apiItems + watchNextOnly).filter { it.hideKey !in hidden }
     }
 
     private fun String.normalizeTitle(): String = trim().lowercase()
@@ -80,19 +130,5 @@ object MediaRepository {
     suspend fun isConfigured(context: Context): Boolean {
         val c = SettingsStore.read(context)
         return c.jellyfinReady() || c.plexReady()
-    }
-
-    fun continueWatching(): List<MediaItem> {
-        if (!SHOW_SAMPLE) return emptyList()
-        return listOf(
-            MediaItem("1", "Toy Story", "Movie", "1995", null, null, 0.30f, Color(0xFF2F6FB0), "Jellyfin", null),
-            MediaItem("2", "Malcolm in the Middle", "S4 · E7", null, null, null, 0.62f, Color(0xFF8A6D2F), "Plex", null),
-            MediaItem("3", "Bourne Supremacy", "Movie", "2004", null, null, 0.18f, Color(0xFF3A5A7A), "Plex", null),
-            MediaItem("4", "Jason Bourne", "Movie", "2016", null, null, 0.45f, Color(0xFF4A5566), "Jellyfin", null),
-            MediaItem("5", "Severance", "S2 · E4", null, null, null, 0.73f, Color(0xFF128677), "Jellyfin", null),
-            MediaItem("6", "Dune: Part Two", "Movie", "2024", null, null, 0.12f, Color(0xFFB4702E), "Plex", null),
-            MediaItem("7", "The Bear", "S3 · E1", null, null, null, 0.51f, Color(0xFF8C2F2F), "Jellyfin", null),
-            MediaItem("8", "Shōgun", "S1 · E7", null, null, null, 0.86f, Color(0xFF5B4B86), "Plex", null),
-        )
     }
 }

@@ -4,10 +4,11 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -23,9 +24,22 @@ data class UiSettings(
     val tempUnit: String = "C", // "C" or "F"
     val hiddenApps: Set<String> = emptySet(),
     val appOrder: List<String> = emptyList(),
-    /** Last-chosen device sleep timeout in ms (Int.MAX_VALUE = Never); -1 = never set. */
-    val sleepTimeoutMs: Int = -1,
+    /** Navigation chime on carousel / dock moves. */
+    val navSound: Boolean = true,
+    /** Chime loudness: "low" | "medium" | "high" (see [navSoundVolume]). */
+    val navSoundLevel: String = "medium",
+    /** Watch Next rows the user removed from Continue Watching (local hide; key = title + owner). */
+    val hiddenWatchNext: Set<String> = emptySet(),
 )
+
+/** SoundPool volume for a chime level. Medium = the original 0.55. */
+fun navSoundVolume(level: String): Float = when (level) {
+    "low" -> 0.3f
+    "high" -> 0.85f
+    else -> 0.55f
+}
+
+val NAV_SOUND_LEVELS = listOf("low", "medium", "high")
 
 /**
  * DataStore-backed store for display preferences.
@@ -43,7 +57,11 @@ object UiPrefs {
     private val TEMP_UNIT = stringPreferencesKey("temp_unit")
     private val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
     private val APP_ORDER = stringPreferencesKey("app_order")
-    private val SLEEP_TIMEOUT_MS = intPreferencesKey("sleep_timeout_ms")
+    private val NAV_SOUND = booleanPreferencesKey("nav_sound")
+    private val NAV_SOUND_LEVEL = stringPreferencesKey("nav_sound_level")
+    private val HIDDEN_WATCH_NEXT = stringSetPreferencesKey("hidden_watch_next")
+    private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
+    private val LAST_GEO = stringPreferencesKey("last_geo")
 
     fun uiSettingsFlow(context: Context): Flow<UiSettings> =
         context.uiPrefsDataStore.data.map { prefs ->
@@ -57,7 +75,9 @@ object UiPrefs {
                     ?.split("\n")
                     ?.filter { it.isNotBlank() }
                     ?: emptyList(),
-                sleepTimeoutMs = prefs[SLEEP_TIMEOUT_MS] ?: -1,
+                navSound = prefs[NAV_SOUND] ?: true,
+                navSoundLevel = prefs[NAV_SOUND_LEVEL] ?: "medium",
+                hiddenWatchNext = prefs[HIDDEN_WATCH_NEXT] ?: emptySet(),
             )
         }
 
@@ -79,8 +99,38 @@ object UiPrefs {
         context.uiPrefsDataStore.edit { it[TEMP_UNIT] = value }
     }
 
-    suspend fun setSleepTimeoutMs(context: Context, value: Int) {
-        context.uiPrefsDataStore.edit { it[SLEEP_TIMEOUT_MS] = value }
+    suspend fun setNavSound(context: Context, value: Boolean) {
+        context.uiPrefsDataStore.edit { it[NAV_SOUND] = value }
+    }
+
+    suspend fun setNavSoundLevel(context: Context, value: String) {
+        context.uiPrefsDataStore.edit { it[NAV_SOUND_LEVEL] = value }
+    }
+
+    /** Last successfully detected location for weather ("lat,lon"), or null. */
+    suspend fun lastGeo(context: Context): Pair<Double, Double>? =
+        context.uiPrefsDataStore.data.first()[LAST_GEO]?.split(',')?.let { p ->
+            val lat = p.getOrNull(0)?.toDoubleOrNull(); val lon = p.getOrNull(1)?.toDoubleOrNull()
+            if (lat != null && lon != null) lat to lon else null
+        }
+
+    suspend fun setLastGeo(context: Context, geo: Pair<Double, Double>) {
+        context.uiPrefsDataStore.edit { it[LAST_GEO] = "${geo.first},${geo.second}" }
+    }
+
+    /** When the updater last checked GitHub (epoch ms); 0 = never. */
+    suspend fun lastUpdateCheck(context: Context): Long =
+        context.uiPrefsDataStore.data.first()[LAST_UPDATE_CHECK] ?: 0L
+
+    suspend fun setLastUpdateCheck(context: Context, value: Long) {
+        context.uiPrefsDataStore.edit { it[LAST_UPDATE_CHECK] = value }
+    }
+
+    /** Locally hide a Watch Next row (it belongs to another app, so we can't delete it). */
+    suspend fun hideWatchNext(context: Context, key: String) {
+        context.uiPrefsDataStore.edit { prefs ->
+            prefs[HIDDEN_WATCH_NEXT] = (prefs[HIDDEN_WATCH_NEXT] ?: emptySet()) + key
+        }
     }
 
     suspend fun setHiddenApps(context: Context, hidden: Set<String>) {
@@ -122,5 +172,7 @@ object UiPrefs {
 @Composable
 fun rememberUiSettings(): State<UiSettings> {
     val context = LocalContext.current
-    return UiPrefs.uiSettingsFlow(context).collectAsState(initial = UiSettings())
+    // remember the Flow: building a new one each recomposition would resubscribe (C5)
+    val flow = remember(context) { UiPrefs.uiSettingsFlow(context) }
+    return flow.collectAsState(initial = UiSettings())
 }

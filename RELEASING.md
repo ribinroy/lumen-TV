@@ -1,201 +1,170 @@
 # Releasing LumenTV
 
-How to build a signed, shareable APK of LumenTV and cut an automatic GitHub
-Release on every version tag.
+How to build a signed APK of LumenTV and publish it as a GitHub Release that the
+in-app updater can find.
+
+**Repos:** the code lives in the **private** repo `ribinroy/lumen-TV`. Signed APKs are
+published to the **public** repo `ribinroy/lumen-TV-releases` (releases only, no code).
+The app's updater reads `https://api.github.com/repos/ribinroy/lumen-TV-releases/releases/latest`
+unauthenticated — no token ever lives on the device. The repo name is a single constant:
+`UPDATE_REPO` in [`app/build.gradle.kts`](app/build.gradle.kts).
 
 ---
 
 ## TL;DR
 
 ```bash
-# 1. bump the version
-$EDITOR version.properties            # VERSION_NAME=0.2.0 / VERSION_CODE=2
+# 1. bump the version (VERSION_CODE must increase every release)
+$EDITOR version.properties            # VERSION_NAME=0.3.0 / VERSION_CODE=3
 
-# 2. tag and push — CI builds + publishes the signed APK
-git commit -am "Release 0.2.0"
-git tag v0.2.0
-git push && git push --tags
+# 2. commit, tag, push the tag — CI builds, signs and publishes
+git commit -am "Release 0.3.0"
+git tag v0.3.0
+git push && git push origin v0.3.0
 ```
 
-The GitHub Actions workflow builds a **signed** `app-release.apk` and attaches it
-to a new GitHub Release for the tag. Requires the repo secrets (below) and a
-GitHub remote (below) to be set up once.
+The release appears at `https://github.com/ribinroy/lumen-TV-releases/releases` with one
+asset, `lumentv-<version>.apk`. Installed LumenTV builds see it within a day (or right
+away via Settings → About → Check for updates).
 
 ---
 
 ## Versioning
 
-The single source of truth is [`version.properties`](version.properties) at the
-repo root:
+The single source of truth is [`version.properties`](version.properties):
 
 ```properties
-VERSION_NAME=0.2.0
-VERSION_CODE=2
+VERSION_NAME=0.3.0
+VERSION_CODE=3
 ```
 
-- `VERSION_NAME` — human version (shown to users).
-- `VERSION_CODE` — integer that **must increase** for every build you install
-  over a previous one on the same device.
+- `VERSION_NAME` — human version; the updater compares it numerically (`0.10.0 > 0.9.0`).
+- `VERSION_CODE` — integer that **must increase** for every build installed over a previous one.
 
-Override precedence (highest first), handy for CI / one-offs:
-
-1. Gradle property: `./gradlew ... -PVERSION_NAME=0.2.1 -PVERSION_CODE=3`
-   (or `ORG_GRADLE_PROJECT_VERSION_NAME=...`)
-2. Environment variable: `VERSION_NAME=0.2.1 ./gradlew ...`
-3. `version.properties`
-4. Built-in fallback (`0.1.0` / `1`)
-
-CI sets `VERSION_NAME` from the pushed git tag (strips the leading `v`), so
-`v0.2.0` → version name `0.2.0`. Keep `VERSION_CODE` bumped in
-`version.properties` before tagging.
+Override precedence (highest first): Gradle property `-PVERSION_NAME=…`, environment
+variable, `version.properties`, built-in fallback. CI sets `VERSION_NAME` from the pushed
+tag (`v0.3.0` → `0.3.0`); keep `VERSION_CODE` bumped in `version.properties` before tagging.
 
 ---
 
 ## The release keystore
 
-A release APK must be signed. The keystore lives at
-`app/keystore/lumen-release.jks` and is **git-ignored** — it is never committed.
+Release APKs are signed with `app/keystore/lumen-release.jks`. Its passwords and alias
+live **only** in the local, untracked `app/keystore/signing.properties`:
 
-It was generated with (passwords are all `lumentv`, alias `lumen`):
-
-```bash
-keytool -genkeypair \
-  -alias lumen \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -keystore app/keystore/lumen-release.jks \
-  -storepass lumentv -keypass lumentv \
-  -dname "CN=LumenTV, OU=LumenTV, O=LumenTV, L=, ST=, C="
+```properties
+LUMEN_KEYSTORE=app/keystore/lumen-release.jks
+LUMEN_KS_PASS=<store password>
+LUMEN_KEY_ALIAS=<key alias>
+LUMEN_KEY_PASS=<key password>
 ```
 
-> The passwords are intentionally simple (`lumentv`) for this personal project.
-> Keep the `.jks` file safe — if you lose it you can't ship updates that install
-> over an existing LumenTV install (signatures won't match); you'd have to
-> uninstall first.
+`app/keystore/` is git-ignored — never commit the keystore or that file, and never paste
+the passwords into docs, issues or logs. Keep an offline backup of both: losing the
+keystore means future releases can't update existing installs.
 
-### Base64 the keystore for the GitHub secret
+To generate a new keystore (only if you're deliberately rotating keys):
 
 ```bash
-base64 -i app/keystore/lumen-release.jks | pbcopy
+export LUMEN_PW="$(openssl rand -base64 33 | tr -d '/+=\n' | cut -c1-40)"
+keytool -genkeypair -alias lumen -keyalg RSA -keysize 4096 -validity 10000 \
+  -keystore app/keystore/lumen-release.jks -storetype PKCS12 \
+  -storepass:env LUMEN_PW -keypass:env LUMEN_PW -dname "CN=LumenTV, OU=LumenTV, O=LumenTV"
+# then write the values into app/keystore/signing.properties and update the GitHub secrets
 ```
 
-Paste the clipboard contents into the `KEYSTORE_BASE64` repo secret.
+### Signing lookup order (app/build.gradle.kts)
 
----
+Gradle property → environment variable (what CI uses) → `app/keystore/signing.properties`.
+If none provides an existing keystore, `assembleRelease` falls back to the **debug** key
+(handy for local test builds). `assembleDebug` never needs the keystore.
 
-## Building a signed release APK locally
-
-Signing is **opt-in**: it only activates when `LUMEN_KEYSTORE` points at an
-existing keystore. Without it, `assembleRelease` falls back to the debug key and
-`assembleDebug` is completely unaffected.
+### Local signed build
 
 ```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17
-export ANDROID_HOME=~/Library/Android/sdk
-
-LUMEN_KEYSTORE=$PWD/app/keystore/lumen-release.jks \
-LUMEN_KS_PASS=lumentv \
-LUMEN_KEY_ALIAS=lumen \
-LUMEN_KEY_PASS=lumentv \
-./gradlew :app:assembleRelease
-```
-
-Output: `app/build/outputs/apk/release/app-release.apk`
-
-(These can also be passed as Gradle properties, e.g. `-PLUMEN_KEYSTORE=...`.)
-
-### Debug build (unchanged, no keystore needed)
-
-```bash
-./gradlew :app:assembleDebug
-# -> app/build/outputs/apk/debug/app-debug.apk
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=~/Library/Android/sdk
+./gradlew :app:assembleRelease        # picks up signing.properties automatically
+# -> app/build/outputs/apk/release/app-release.apk  (R8-minified, ~3 MB)
 ```
 
 ---
 
-## GitHub repo secrets
+## GitHub setup (once)
 
-Set these under **Settings → Secrets and variables → Actions → New repository
-secret**:
+### 1. Create the public releases repo
 
-| Secret              | Value                                                        |
-| ------------------- | ----------------------------------------------------------- |
-| `KEYSTORE_BASE64`   | base64 of `lumen-release.jks` (see above)                   |
-| `KEYSTORE_PASSWORD` | the keystore/store password (`lumentv`)                     |
-| `KEY_ALIAS`         | the key alias (`lumen`)                                      |
-| `KEY_PASSWORD`      | the key password (`lumentv`)                                |
+Create an empty **public** repo `ribinroy/lumen-TV-releases` (a README is fine). It only
+ever holds Releases.
 
-Via the `gh` CLI (once the remote is set):
+### 2. Create a fine-grained token for publishing
+
+GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** →
+Generate new token:
+
+- **Resource owner:** ribinroy
+- **Repository access:** *Only select repositories* → `lumen-TV-releases`
+- **Permissions → Repository permissions → Contents:** *Read and write* (nothing else)
+- Expiration: your choice (put a reminder to rotate it)
+
+### 3. Add the secrets to the private code repo
+
+`ribinroy/lumen-TV` → Settings → Secrets and variables → Actions → New repository secret:
+
+| Secret              | What it is                                                   |
+| ------------------- | ------------------------------------------------------------ |
+| `KEYSTORE_BASE64`   | the release keystore file, base64-encoded                    |
+| `KEYSTORE_PASSWORD` | the keystore (store) password from `signing.properties`      |
+| `KEY_ALIAS`         | the key alias from `signing.properties`                      |
+| `KEY_PASSWORD`      | the key password from `signing.properties`                   |
+| `RELEASES_TOKEN`    | the fine-grained token from step 2                           |
+
+With the `gh` CLI, reading values from the local file so they never hit your shell history:
 
 ```bash
 gh secret set KEYSTORE_BASE64 < <(base64 -i app/keystore/lumen-release.jks)
-gh secret set KEYSTORE_PASSWORD -b lumentv
-gh secret set KEY_ALIAS -b lumen
-gh secret set KEY_PASSWORD -b lumentv
+gh secret set KEYSTORE_PASSWORD < <(grep '^LUMEN_KS_PASS=' app/keystore/signing.properties | cut -d= -f2-)
+gh secret set KEY_ALIAS        < <(grep '^LUMEN_KEY_ALIAS=' app/keystore/signing.properties | cut -d= -f2-)
+gh secret set KEY_PASSWORD     < <(grep '^LUMEN_KEY_PASS=' app/keystore/signing.properties | cut -d= -f2-)
+gh secret set RELEASES_TOKEN   # paste the token when prompted
 ```
 
----
-
-## First-time: connect the repo to GitHub
-
-The repo currently has **no GitHub remote**. CI only runs once it's pushed to
-GitHub with the secrets set.
-
-```bash
-# create an empty repo on github.com first (or: gh repo create ... --source . --private --push)
-git remote add origin git@github.com:<you>/waipu-tv-dashboard.git
-git push -u origin main
-```
-
-Then add the four secrets above. After that, pushing a `v*` tag triggers the
-signed release build.
+The release job fails early with a clear error if any of these secrets is missing.
 
 ---
 
-## Cutting a release (full flow)
+## What CI does (`.github/workflows/release.yml`)
 
-1. Bump `VERSION_NAME` / `VERSION_CODE` in `version.properties`.
-2. Commit: `git commit -am "Release 0.2.0"`.
-3. Tag: `git tag v0.2.0`.
-4. Push: `git push && git push --tags`.
-5. GitHub Actions (`.github/workflows/release.yml`):
-   - checks out, sets up JDK 17 + Android SDK,
-   - decodes the keystore from `KEYSTORE_BASE64`,
-   - sets the version from the tag,
-   - runs `./gradlew :app:assembleRelease`,
-   - creates a GitHub Release for the tag and uploads `app-release.apk`.
-6. Grab the APK URL from the Release page to share.
+On a pushed `v*` tag:
 
-Every push to `main` also builds a debug APK as a downloadable workflow
-artifact (`lumentv-debug-apk`) for convenience — no Release is created.
+1. checks the secrets exist, checks out, sets up JDK 17 + Android SDK (all actions pinned
+   to commit SHAs),
+2. decodes the keystore, sets the version from the tag,
+3. `./gradlew :app:assembleRelease` (R8 minify + resource shrinking),
+4. renames the APK to `lumentv-<version>.apk` and creates the Release `v<version>` in
+   `ribinroy/lumen-TV-releases` using `RELEASES_TOKEN`.
 
----
+The workflow's own `GITHUB_TOKEN` is read-only (`permissions: contents: read`); nothing is
+written to the private repo. Every push to `main` also builds a debug APK as a workflow
+artifact (`lumentv-debug-apk`).
 
-## Installing the APK on an Android TV / waipu.tv stick
-
-### Option A — Downloader app (no PC needed)
-
-1. Install **Downloader** by AFTVnews from the Play Store / app store on the TV.
-2. In Downloader, enter the APK URL from the GitHub Release
-   (e.g. `https://github.com/<you>/waipu-tv-dashboard/releases/download/v0.2.0/app-release.apk`).
-3. Downloader fetches it and prompts to install (allow "install unknown apps"
-   for Downloader when asked).
-
-> GitHub release download URLs redirect; Downloader follows redirects fine.
-
-### Option B — adb
-
-```bash
-adb connect <stick-ip>:5555
-adb install -r app/build/outputs/apk/release/app-release.apk
-# -r reinstalls over an existing install (version code must be >= current)
-```
+**Updater contract:** the app takes the *first* `*.apk` asset of the latest non-draft,
+non-prerelease release and compares the tag (`v0.3.0`) with its own version. Keep exactly
+one APK per release.
 
 ---
 
-## Enabling minification later (optional)
+## Installing / updating on the TV
 
-Release builds currently use `isMinifyEnabled = false` for reliability. To shrink
-the APK later, flip it to `true` in `app/build.gradle.kts` and verify Plex /
-Jellyfin JSON parsing and image loading still work. Keep rules for
-kotlinx.serialization, OkHttp and Coil are already staged in
-[`app/proguard-rules.pro`](app/proguard-rules.pro).
+- **In-app:** Settings → About → *Check for updates* (or the small "Update available" chip
+  under the clock). The first time, Android asks to allow **Install unknown apps** for
+  LumenTV — the updater deep-links to that screen.
+- **Downloader app:** enter
+  `https://github.com/ribinroy/lumen-TV-releases/releases/latest/download/lumentv-<version>.apk`.
+- **adb:** `adb install -r lumentv-<version>.apk`.
+
+> **Signing caveat:** Android only installs an update signed with the *same* key as the
+> installed app. A stick running a debug-signed build (`assembleDebug`) can't take a
+> release-signed update in place — the updater detects this and says so instead of
+> failing silently. Switching a device to release builds needs one uninstall (which wipes
+> LumenTV's settings: server setup, dock order, home-launcher choice); after that, all
+> future updates install in place.

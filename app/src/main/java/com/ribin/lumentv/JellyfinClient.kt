@@ -40,7 +40,7 @@ object JellyfinClient {
                 .post(body)
                 .build()
             http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("Auth failed: HTTP ${resp.code}")
                 val json = JSONObject(text)
                 val token = json.getString("AccessToken")
@@ -67,7 +67,7 @@ object JellyfinClient {
                 .header("Accept", "application/json")
                 .build()
             http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("Resume failed: HTTP ${resp.code}")
                 val items = JSONObject(text).optJSONArray("Items") ?: return@use emptyList()
                 (0 until items.length()).mapNotNull { i ->
@@ -131,6 +131,8 @@ object JellyfinClient {
             color = Color(0xFF3A5A7A),
             source = "Jellyfin",
             launchPackage = "org.jellyfin.androidtv",
+            isEpisode = isEpisode,
+            origin = Origin.JELLYFIN,
         )
     }
 }

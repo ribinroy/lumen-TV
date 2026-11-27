@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 /** Persisted LumenTV backend configuration. */
 data class LumenConfig(
@@ -35,14 +37,32 @@ object SettingsStore {
 
     suspend fun read(context: Context): LumenConfig {
         val prefs = context.dataStore.data.first()
-        return LumenConfig(
-            jellyfinUrl = prefs[JELLYFIN_URL].orEmpty(),
-            jellyfinUser = prefs[JELLYFIN_USER].orEmpty(),
-            jellyfinToken = prefs[JELLYFIN_TOKEN].orEmpty(),
-            jellyfinUserId = prefs[JELLYFIN_USER_ID].orEmpty(),
-            plexUrl = prefs[PLEX_URL].orEmpty(),
-            plexToken = prefs[PLEX_TOKEN].orEmpty(),
-        )
+        val jfStored = prefs[JELLYFIN_TOKEN].orEmpty()
+        val plexStored = prefs[PLEX_TOKEN].orEmpty()
+        val config = withContext(Dispatchers.IO) {
+            LumenConfig(
+                jellyfinUrl = prefs[JELLYFIN_URL].orEmpty(),
+                jellyfinUser = prefs[JELLYFIN_USER].orEmpty(),
+                jellyfinToken = SecretBox.decrypt(jfStored),
+                jellyfinUserId = prefs[JELLYFIN_USER_ID].orEmpty(),
+                plexUrl = prefs[PLEX_URL].orEmpty(),
+                plexToken = SecretBox.decrypt(plexStored),
+            )
+        }
+        // One-time migration: tokens saved by older builds are plaintext — re-save them
+        // encrypted. Values are unchanged, so the existing Plex/Jellyfin setup keeps working.
+        val migrateJf = jfStored.isNotEmpty() && !SecretBox.isEncrypted(jfStored)
+        val migratePlex = plexStored.isNotEmpty() && !SecretBox.isEncrypted(plexStored)
+        if (migrateJf || migratePlex) runCatching {
+            val jfEnc = if (migrateJf) withContext(Dispatchers.IO) { SecretBox.encrypt(jfStored) } else null
+            val plexEnc = if (migratePlex) withContext(Dispatchers.IO) { SecretBox.encrypt(plexStored) } else null
+            context.dataStore.edit { p ->
+                // only replace if still the same plaintext (no concurrent save in between)
+                if (jfEnc != null && p[JELLYFIN_TOKEN] == jfStored) p[JELLYFIN_TOKEN] = jfEnc
+                if (plexEnc != null && p[PLEX_TOKEN] == plexStored) p[PLEX_TOKEN] = plexEnc
+            }
+        }.onFailure { android.util.Log.w("SettingsStore", "token migration failed (kept plaintext)", it) }
+        return config
     }
 
     suspend fun saveJellyfin(
@@ -55,7 +75,7 @@ object SettingsStore {
         context.dataStore.edit { prefs ->
             prefs[JELLYFIN_URL] = url.trimUrl()
             prefs[JELLYFIN_USER] = user.trim()
-            prefs[JELLYFIN_TOKEN] = token
+            prefs[JELLYFIN_TOKEN] = SecretBox.encrypt(token)
             prefs[JELLYFIN_USER_ID] = userId
         }
     }
@@ -67,7 +87,7 @@ object SettingsStore {
     ) {
         context.dataStore.edit { prefs ->
             prefs[PLEX_URL] = url.trimUrl()
-            prefs[PLEX_TOKEN] = token.trim()
+            prefs[PLEX_TOKEN] = SecretBox.encrypt(token.trim())
         }
     }
 }

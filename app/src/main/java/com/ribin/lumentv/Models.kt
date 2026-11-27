@@ -37,12 +37,40 @@ data class MediaItem(
     val deepLink: String? = null, // optional deep link to resume the exact title
     val launchIntentUri: String? = null, // raw intent: URI_INTENT_SCHEME string (Watch Next)
     val aspectRatio: Float = 2f / 3f, // poster width/height; 2:3 portrait default, ~1.78 for 16:9 art
+    val isEpisode: Boolean = false, // TV episode: details row shows "{episode} · S1E5" without the year
+    /** Extra HTTP headers for the poster request (e.g. X-Plex-Token — never in the URL). */
+    val posterHeaders: Map<String, String> = emptyMap(),
+    val origin: Origin = Origin.OTHER, // which backend produced it (decides the long-press actions)
+    /**
+     * Key for hiding this row locally ("Remove from Continue Watching"). Includes the
+     * progress, so resuming the title later (progress changes) brings it back.
+     */
+    val hideKey: String = "${origin.name}:$id@${(progress * 1000).toInt()}",
 )
+
+/** Where a Continue Watching item came from. */
+enum class Origin { PLEX, JELLYFIN, WATCH_NEXT, OTHER }
+
+private val EPISODE_MARKER = Regex("""\bS\d+\s*E\d+\b""", RegexOption.IGNORE_CASE)
+
+/** Series item? Explicit flag from the clients, or an SxEy marker in the subtitle. */
+val MediaItem.looksLikeEpisode: Boolean
+    get() = isEpisode || EPISODE_MARKER.containsMatchIn(subtitle)
+
+/** Details-row line: movies "2024 · movie"; episodes just "{episode} · S1E5". */
+val MediaItem.detailsLine: String
+    get() = if (looksLikeEpisode) subtitle else listOfNotNull(year, subtitle).joinToString(" · ")
 
 /** Pick a pleasant dominant color from a bitmap for the ambient glow. */
 fun dominantColor(bitmap: Bitmap, fallback: Color = Color(0xFF3A5A7A)): Color {
     return runCatching {
-        val p = Palette.from(bitmap).clearFilters().generate()
+        val p = Palette.from(bitmap)
+            // sample a tiny version: plenty for an ambient tint, and ~5x cheaper than
+            // the default 112x112 area on the stick's slow cores.
+            .resizeBitmapArea(48 * 48)
+            .maximumColorCount(12)
+            .clearFilters()
+            .generate()
         val argb = p.getVibrantColor(
             p.getLightVibrantColor(
                 p.getMutedColor(

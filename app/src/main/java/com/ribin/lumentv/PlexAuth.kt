@@ -43,7 +43,7 @@ object PlexAuth {
                 .plexHeaders()
                 .build()
             http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("requestPin failed: HTTP ${resp.code}")
                 val obj = JSONObject(text)
                 val id = obj.optLong("id", -1L)
@@ -69,7 +69,7 @@ object PlexAuth {
                         .plexHeaders()
                         .build()
                     val token = http.newCall(req).execute().use { resp ->
-                        val text = resp.body?.string().orEmpty()
+                        val text = resp.limitedBody()
                         if (!resp.isSuccessful) error("pollToken failed: HTTP ${resp.code}")
                         JSONObject(text).optString("authToken").takeIf { it.isNotBlank() }
                     }
@@ -99,7 +99,7 @@ object PlexAuth {
                 .header("X-Plex-Token", token)
                 .build()
             val devices = http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("discoverServer failed: HTTP ${resp.code}")
                 JSONArray(text)
             }
@@ -139,8 +139,8 @@ object PlexAuth {
         }
     }
 
-    private fun isPrivateLan(address: String): Boolean =
-        address.startsWith("192.168.") || address.startsWith("10.") || address.startsWith("172.")
+    // RFC1918 etc. — the old check treated ALL of 172.* as private (only 172.16/12 is).
+    private fun isPrivateLan(address: String): Boolean = isPrivateHost(address)
 
     /** Quick GET {uri}/identity with the token; HTTP 200 means reachable. */
     private fun reachable(uri: String, token: String): Boolean = runCatching {

@@ -43,6 +43,9 @@ object WatchNextClient {
     private const val COL_INTENT_URI = "intent_uri"
     private const val COL_LAST_ENGAGEMENT = "last_engagement_time_utc_millis"
     private const val COL_ASPECT = "poster_art_aspect_ratio"
+    // Stamped by the TvProvider with the calling app's package on insert — can't be
+    // spoofed by the row's author, unlike the package inside intent_uri.
+    private const val COL_PACKAGE_NAME = "package_name"
 
     // TvContract.WatchNextPrograms TYPE_* values we care about for the subtitle.
     private const val TYPE_MOVIE = 0
@@ -54,6 +57,7 @@ object WatchNextClient {
         COL_ID, COL_TITLE, COL_EPISODE_TITLE, COL_SEASON_DISPLAY, COL_SEASON_NUMBER,
         COL_EPISODE_DISPLAY, COL_EPISODE_NUMBER, COL_TYPE, COL_POSTER_ART_URI,
         COL_LAST_POSITION, COL_DURATION, COL_INTENT_URI, COL_LAST_ENGAGEMENT, COL_ASPECT,
+        COL_PACKAGE_NAME,
     )
 
     // TvContract poster_art_aspect_ratio enum -> width/height. Unknown -> landscape
@@ -98,6 +102,8 @@ object WatchNextClient {
                 val iDur = c.getColumnIndex(COL_DURATION)
                 val iIntent = c.getColumnIndex(COL_INTENT_URI)
                 val iAspect = c.getColumnIndex(COL_ASPECT)
+                val iOwner = c.getColumnIndex(COL_PACKAGE_NAME)
+                val iEngaged = c.getColumnIndex(COL_LAST_ENGAGEMENT)
 
                 while (c.moveToNext() && items.size < MAX_ROWS) {
                     val title = iTitle.takeIf { it >= 0 }?.let { c.getString(it) }?.trim()
@@ -117,15 +123,19 @@ object WatchNextClient {
                         ?: iEpNum.takeIf { it >= 0 && !c.isNull(it) }?.let { c.getInt(it).toString() }
                     val episodeTitle = iEpTitle.takeIf { it >= 0 }?.let { c.getString(it) }?.trim()
 
-                    // Owning app: parse the intent_uri and take its package / component package.
-                    val pkg = packageOf(intentUri)
+                    // Owning app = the system-stamped package_name of the row (NOT whatever
+                    // package the row's intent_uri claims — that is attacker-controlled).
+                    val pkg = iOwner.takeIf { it >= 0 }?.let { c.getString(it) }?.trim()
+                        ?.takeIf { it.isNotEmpty() && it != context.packageName }
+                    if (pkg == null) continue
                     val sourceLabel = pkg?.let { p ->
                         runCatching { pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString() }
                             .getOrDefault(p)
                     } ?: "TV"
 
                     val subtitle = buildSubtitle(type, seasonStr, episodeStr, episodeTitle, sourceLabel)
-                    val poster = iPoster.takeIf { it >= 0 }?.let { c.getString(it) }?.takeIf { it.isNotBlank() }
+                    val poster = iPoster.takeIf { it >= 0 }?.let { c.getString(it) }
+                        ?.takeIf { it.isNotBlank() && isSafePoster(pm, it, pkg) }
                     val rowId = iId.takeIf { it >= 0 && !c.isNull(it) }?.let { c.getLong(it) } ?: items.size.toLong()
                     val aspectEnum = iAspect.takeIf { it >= 0 && !c.isNull(it) }?.let { c.getInt(it) } ?: -1
 
@@ -143,6 +153,12 @@ object WatchNextClient {
                         deepLink = null,
                         launchIntentUri = intentUri,
                         aspectRatio = aspectOf(aspectEnum, type),
+                        isEpisode = type == TYPE_TV_EPISODE || (!seasonStr.isNullOrBlank() && !episodeStr.isNullOrBlank()),
+                        origin = Origin.WATCH_NEXT,
+                        // Row belongs to another app, so "remove" only hides it locally. The key
+                        // includes the engagement time: watching it again brings it back.
+                        hideKey = "wn|$pkg|$title|" +
+                            (iEngaged.takeIf { it >= 0 && !c.isNull(it) }?.let { c.getLong(it) } ?: 0L),
                     )
                 }
             }
@@ -153,13 +169,47 @@ object WatchNextClient {
         }
     }
 
-    /** Parse an intent: URI and return its target package, or null. */
-    private fun packageOf(intentUri: String?): String? {
-        if (intentUri.isNullOrBlank()) return null
-        return runCatching {
-            val intent = Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME)
-            intent.`package` ?: intent.component?.packageName
-        }.getOrNull()
+    /**
+     * Poster URIs come from other apps: only load http(s), or content:// /
+     * android.resource:// that belong to the row's owning package (so a row can't make
+     * us read another app's provider or files).
+     */
+    private fun isSafePoster(pm: android.content.pm.PackageManager, uri: String, owner: String): Boolean {
+        val u = runCatching { Uri.parse(uri) }.getOrNull() ?: return false
+        return when (u.scheme?.lowercase()) {
+            "http", "https" -> true
+            "content" -> u.authority?.let { auth ->
+                runCatching { pm.resolveContentProvider(auth, 0)?.packageName }.getOrNull() == owner
+            } ?: false
+            "android.resource" -> u.authority == owner
+            else -> false
+        }
+    }
+
+    /**
+     * Turn a Watch Next row's intent_uri into an intent that is safe to start:
+     * no selector, no URI-permission grant flags, and it must resolve to an activity of
+     * the row's [owner] package (never LumenTV itself). Returns null if it doesn't —
+     * callers then fall back to the owner app's normal launch intent.
+     */
+    fun safeIntent(context: Context, intentUri: String?, owner: String?): Intent? {
+        if (intentUri.isNullOrBlank() || owner.isNullOrBlank() || owner == context.packageName) return null
+        val intent = runCatching { Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return null
+        intent.selector = null
+        intent.clipData = null
+        intent.flags = intent.flags and (
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            ).inv()
+        // An explicit target must already be the owner; an implicit one is pinned to it.
+        intent.component?.let { if (it.packageName != owner) return null }
+        intent.`package`?.let { if (it != owner) return null }
+        if (intent.component == null) intent.setPackage(owner)
+        val resolved = runCatching { context.packageManager.resolveActivity(intent, 0) }.getOrNull()
+            ?: return null
+        if (resolved.activityInfo?.packageName != owner) return null
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return intent
     }
 
     private fun buildSubtitle(

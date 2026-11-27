@@ -58,6 +58,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,10 +102,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.graphics.drawable.BitmapDrawable
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -119,14 +120,8 @@ private val DEFAULT_AMBIENT = Color(0xFF2F6FB0)
 private val DESIGN_W = 960.dp
 private val DESIGN_H = 540.dp
 private const val DEMO_WEATHER = false // real weather from Open-Meteo
+private const val WEATHER_EVERY_MS = 15 * 60 * 1000L
 
-private val Manrope = FontFamily(
-    Font(R.font.manrope_regular, FontWeight.Normal),
-    Font(R.font.manrope_medium, FontWeight.Medium),
-    Font(R.font.manrope_semibold, FontWeight.SemiBold),
-    Font(R.font.manrope_bold, FontWeight.Bold),
-    Font(R.font.manrope_extrabold, FontWeight.ExtraBold),
-)
 
 enum class NetStatus { CONNECTED, ATTENTION, DISCONNECTED }
 
@@ -149,16 +144,11 @@ private fun netStatus(ctx: Context): NetStatus {
  * can't be handled.
  */
 private fun launchMedia(ctx: Context, item: MediaItem) {
-    // Watch Next items carry a raw intent: URI (not a plain https link) — parse it
-    // with URI_INTENT_SCHEME and launch as a new task. Tried first.
-    val wnOpened = item.launchIntentUri?.let { uri ->
-        runCatching {
-            val intent = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            ctx.startActivity(intent)
-            true
-        }.getOrDefault(false)
+    // Watch Next items carry a raw intent: URI written by another app. It's sanitised
+    // and pinned to the row's system-stamped owner package before launch (S1); if it
+    // doesn't validate we fall through to just opening the owner app.
+    val wnOpened = WatchNextClient.safeIntent(ctx, item.launchIntentUri, item.launchPackage)?.let { intent ->
+        runCatching { ctx.startActivity(intent); true }.getOrDefault(false)
     } ?: false
     if (wnOpened) return
 
@@ -192,29 +182,22 @@ private fun orderApps(apps: List<AppInfo>, order: List<String>, hidden: Set<Stri
 
 private fun loadApps(ctx: Context): List<AppInfo> {
     val pm = ctx.packageManager
-    val seen = LinkedHashMap<String, AppInfo>()
-    for (cat in listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)) {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(cat)
-        for (ri in pm.queryIntentActivities(intent, 0)) {
-            val ai = ri.activityInfo
-            val pkg = ai.packageName
-            if (pkg == ctx.packageName || seen.containsKey(pkg)) continue
-            val launch = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(cat)
-                setClassName(pkg, ai.name)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-            }
-            val bmp = runCatching { ai.loadIcon(pm).toBitmap(96, 96) }.getOrNull() ?: continue
-            seen[pkg] = AppInfo(
-                label = ri.loadLabel(pm).toString(),
-                packageName = pkg,
-                launch = launch,
-                icon = bmp.asImageBitmap(),
-                color = dominantColor(bmp),
-            )
+    return queryLauncherActivities(ctx).mapNotNull { (ri, cat) ->
+        val ai = ri.activityInfo
+        val launch = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(cat)
+            setClassName(ai.packageName, ai.name)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
-    }
-    return seen.values.sortedBy { it.label.lowercase(Locale.getDefault()) }
+        val bmp = runCatching { ai.loadIcon(pm).toBitmap(APP_ICON_PX, APP_ICON_PX) }.getOrNull() ?: return@mapNotNull null
+        AppInfo(
+            label = ri.loadLabel(pm).toString(),
+            packageName = ai.packageName,
+            launch = launch,
+            icon = bmp.asImageBitmap(),
+            color = dominantColor(bmp),
+        )
+    }.sortedBy { it.label.lowercase(Locale.getDefault()) }
 }
 
 class MainActivity : ComponentActivity() {
@@ -222,6 +205,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StartupTrace.mark("onCreate")
         setContent { Dashboard() }
     }
 
@@ -234,7 +218,7 @@ class MainActivity : ComponentActivity() {
         if (ev.action == android.view.MotionEvent.ACTION_SCROLL) {
             val v = ev.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
             val h = ev.getAxisValue(android.view.MotionEvent.AXIS_HSCROLL)
-            android.util.Log.d(INPUT_TAG, "scroll v=$v h=$h source=${ev.source}")
+            if (BuildConfig.DEBUG) android.util.Log.d(INPUT_TAG, "scroll v=$v h=$h source=${ev.source}")
             val d = if (kotlin.math.abs(h) > kotlin.math.abs(v)) h else -v
             if (d != 0f) { stepFocus(forward = d > 0f); return true }
         }
@@ -244,7 +228,7 @@ class MainActivity : ComponentActivity() {
     /** Page up/down (what some remotes send for the wheel) also step the carousel. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-            android.util.Log.d(INPUT_TAG, "key ${android.view.KeyEvent.keyCodeToString(event.keyCode)} source=${event.source}")
+            if (BuildConfig.DEBUG) android.util.Log.d(INPUT_TAG, "key ${android.view.KeyEvent.keyCodeToString(event.keyCode)} source=${event.source}")
             if (event.keyCode in NAV_KEYS) NavInput.lastUserMoveAt = android.os.SystemClock.uptimeMillis()
         }
         val forward = when (event.keyCode) {
@@ -279,6 +263,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Cold-start timing markers (logcat tag LumenStartup), relative to process start. */
+internal object StartupTrace {
+    private val seen = HashSet<String>()
+    fun mark(what: String) {
+        val key = what.substringBefore(" (")
+        if (!seen.add(key)) return
+        val dt = android.os.SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()
+        android.util.Log.i("LumenStartup", "+${dt}ms $what")
+    }
+}
+
 /** When the user last pressed a direction / rolled the wheel — gates the nav chime. */
 private object NavInput { @Volatile var lastUserMoveAt = 0L }
 
@@ -286,48 +281,84 @@ private object NavInput { @Volatile var lastUserMoveAt = 0L }
 private fun Dashboard() {
     val ctx = LocalContext.current
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var clock by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        // respects the system 12/24h setting and locale instead of hardcoding HH:mm
-        val fmt = android.text.format.DateFormat.getTimeFormat(ctx)
-        while (true) { clock = fmt.format(Date()); delay(1000) }
-    }
-    val ui by rememberUiSettings()
-
-    var weather by remember { mutableStateOf(WeatherState()) }
-    LaunchedEffect(ui.tempUnit) {
-        if (DEMO_WEATHER) {
-            val demo = listOf(
-                WeatherState(Weather.CLEAR, 21),
-            )
-            var i = 0
-            while (true) { weather = demo[i % demo.size]; i++; delay(6000) }
-        } else {
-            while (true) { weather = WeatherClient.fetch(ui.tempUnit == "F"); delay(15 * 60 * 1000L) }
+    var net by remember { mutableStateOf(NetStatus.CONNECTED) }
+    // C1: clock / network polling only while the launcher is actually in front.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // respects the system 12/24h setting and locale instead of hardcoding HH:mm
+            val fmt = android.text.format.DateFormat.getTimeFormat(ctx)
+            launch { while (true) { clock = fmt.format(Date()); delay(1000) } }
+            while (true) { net = withContext(Dispatchers.IO) { netStatus(ctx) }; delay(5000) }
         }
     }
-    var net by remember { mutableStateOf(NetStatus.CONNECTED) }
-    LaunchedEffect(Unit) {
-        while (true) { net = withContext(Dispatchers.IO) { netStatus(ctx) }; delay(5000) }
-    }
-    val apps by produceState(initialValue = emptyList<AppInfo>()) {
-        value = withContext(Dispatchers.IO) { loadApps(ctx) }
+    // null until DataStore has been read, so nothing runs twice with default settings
+    val uiFlow = remember(ctx) { UiPrefs.uiSettingsFlow(ctx) }
+    val uiOrNull by uiFlow.collectAsState(initial = null)
+    val ui = uiOrNull ?: UiSettings()
+
+    var weather by remember { mutableStateOf(WeatherState()) }
+    val weatherFetchedAt = remember { longArrayOf(0L) }
+    val unit = uiOrNull?.tempUnit
+    LaunchedEffect(lifecycleOwner, unit) {
+        if (unit == null) return@LaunchedEffect // wait for the real setting: no double fetch at startup
+        if (DEMO_WEATHER) {
+            val demo = listOf(WeatherState(Weather.CLEAR, 21))
+            var i = 0
+            while (true) { weather = demo[i % demo.size]; i++; delay(6000) }
+        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // refresh every 15 min while visible; returning to Home only refetches if stale
+            while (true) {
+                val age = System.currentTimeMillis() - weatherFetchedAt[0]
+                if (age >= WEATHER_EVERY_MS || weather.unit != unit || weather.tempC == null) {
+                    weather = WeatherClient.fetch(ctx, unit == "F")
+                    weatherFetchedAt[0] = System.currentTimeMillis()
+                }
+                // offline / failed fetch: retry in a minute rather than 15
+                if (weather.tempC == null) delay(60_000L)
+                else delay((WEATHER_EVERY_MS - (System.currentTimeMillis() - weatherFetchedAt[0])).coerceAtLeast(60_000L))
+            }
+        }
     }
 
-    // Continue Watching: reload on resume (return from an app) and every 5 min (#3).
-    var refreshKey by remember { mutableStateOf(0) }
-    val media by produceState(initialValue = emptyList<MediaItem>(), refreshKey) {
-        value = MediaRepository.loadContinueWatching(ctx)
+    // C3: reload the dock when apps are installed / removed / updated.
+    var appsVersion by remember { mutableStateOf(0) }
+    DisposableEffect(ctx) {
+        val la = ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.pm.LauncherApps
+        val cb = object : android.content.pm.LauncherApps.Callback() {
+            override fun onPackageAdded(packageName: String?, user: android.os.UserHandle?) { appsVersion++ }
+            override fun onPackageRemoved(packageName: String?, user: android.os.UserHandle?) { appsVersion++ }
+            override fun onPackageChanged(packageName: String?, user: android.os.UserHandle?) { appsVersion++ }
+            override fun onPackagesAvailable(p: Array<out String>?, user: android.os.UserHandle?, replacing: Boolean) { appsVersion++ }
+            override fun onPackagesUnavailable(p: Array<out String>?, user: android.os.UserHandle?, replacing: Boolean) { appsVersion++ }
+        }
+        runCatching { la?.registerCallback(cb, android.os.Handler(android.os.Looper.getMainLooper())) }
+        onDispose { runCatching { la?.unregisterCallback(cb) } }
     }
+    val apps by produceState(initialValue = emptyList<AppInfo>(), appsVersion) {
+        value = withContext(Dispatchers.IO) { loadApps(ctx) }
+        StartupTrace.mark("apps loaded (${value.size})")
+    }
+
+    // Continue Watching: (re)load every time Home is resumed (return from an app) and every
+    // 5 min while it stays in front (#3); paused while another app is in front (C1).
+    // refreshKey forces an immediate reload (after a card action).
+    var media by remember { mutableStateOf(emptyList<MediaItem>()) }
     var configured by remember { mutableStateOf(false) }
-    LaunchedEffect(refreshKey) { configured = MediaRepository.isConfigured(ctx) }
-    LaunchedEffect(Unit) { while (true) { delay(5 * 60 * 1000L); refreshKey++ } }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) refreshKey++ }
-        lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    var refreshKey by remember { mutableStateOf(0) }
+    val reloadMedia: suspend () -> Unit = {
+        media = MediaRepository.loadContinueWatching(ctx)
+        configured = MediaRepository.isConfigured(ctx)
+        StartupTrace.mark("media loaded (${media.size})")
     }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { reloadMedia(); delay(5 * 60 * 1000L) }
+        }
+    }
+    LaunchedEffect(refreshKey) { if (refreshKey > 0) reloadMedia() }
     val visibleApps = remember(apps, ui.hiddenApps, ui.appOrder) {
         orderApps(apps, ui.appOrder, ui.hiddenApps)
     }
@@ -338,10 +369,25 @@ private fun Dashboard() {
     var slideDir by remember { mutableStateOf(1) } // 1 = moved right, -1 = moved left
     val hero = heroItem ?: media.firstOrNull()
     val firstPoster = remember { FocusRequester() }
-    val navSound = rememberNavSound() // shared chime for carousel + dock moves
+    val navSound = rememberNavSound(ui.navSound, navSoundVolume(ui.navSoundLevel)) // shared chime for carousel + dock moves
     // Focus the rail's first item when the content kind changes (empty connect-card <-> posters),
     // NOT on every resume — so returning from an app keeps the last focus.
-    LaunchedEffect(media.isEmpty()) { runCatching { firstPoster.requestFocus() } }
+    // Logo intro plays once per fresh open (survives resume, so not on return-from-app).
+    var showIntro by remember { mutableStateOf(true) }
+    // The dashboard isn't composed until the logo has risen: composing posters/weather/dock
+    // during the rise stalled the main thread and stretched a 0.76 s animation to 2-3 s on
+    // the stick. Content composes during the brief hold, hidden by the opaque overlay.
+    var introRisen by remember { mutableStateOf(false) }
+    val contentShown = introRisen || !showIntro
+    // Was focus in the rail? (C7: when the rail comes back after a transient fetch error,
+    // only pull focus to it if the user was there — never yank them off the dock.)
+    var railFocused by remember { mutableStateOf(true) }
+    var initialFocusDone by remember { mutableStateOf(false) }
+    LaunchedEffect(media.isEmpty(), contentShown) {
+        if (contentShown && (!initialFocusDone || (railFocused && media.isNotEmpty()))) {
+            if (runCatching { firstPoster.requestFocus() }.isSuccess && media.isNotEmpty()) initialFocusDone = true
+        }
+    }
 
     // dock edit mode (press-and-hold a dock app to enter)
     var editMode by remember { mutableStateOf(false) }
@@ -358,8 +404,48 @@ private fun Dashboard() {
     // As a HOME launcher, Back should never exit; in edit mode it just leaves edit mode.
     BackHandler(enabled = true) { if (editMode) editMode = false }
 
-    // Logo intro plays once per fresh open (survives resume, so not on return-from-app).
-    var showIntro by remember { mutableStateOf(true) }
+    // In-app updater: one quiet check a day, well after startup; never blocks anything.
+    val update by Updater.state.collectAsState()
+    LaunchedEffect(Unit) { delay(20_000); Updater.autoCheck(ctx) }
+
+    // long-press a Continue Watching card -> options menu
+    var menuItem by remember { mutableStateOf<MediaItem?>(null) }
+    val cardFocus = remember { FocusRequester() } // the rail's currently focused card
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(notice) { if (notice != null) { delay(3200); notice = null } }
+    var restoreAfterRefresh by remember { mutableStateOf(false) }
+    LaunchedEffect(media) {
+        if (restoreAfterRefresh) {
+            restoreAfterRefresh = false
+            delay(60) // let the rail lay out the refreshed items
+            runCatching { cardFocus.requestFocus() }
+        }
+    }
+    val closeMenu = {
+        menuItem = null
+        scope.launch { delay(30); runCatching { cardFocus.requestFocus() } }
+        Unit
+    }
+    val onMenuAction: (MediaItem, CardAction) -> Unit = { item, action ->
+        closeMenu() // also puts focus back on the card
+        when (action) {
+            CardAction.PLAY -> launchMedia(ctx, item)
+            CardAction.OPEN_APP -> openOwnerApp(ctx, item)
+            CardAction.MARK_WATCHED, CardAction.REMOVE -> scope.launch {
+                val ok = if (action == CardAction.MARK_WATCHED) MediaActions.markWatched(ctx, item)
+                    else MediaActions.remove(ctx, item)
+                notice = when {
+                    !ok -> "Couldn't reach ${item.source} — try again"
+                    action == CardAction.MARK_WATCHED -> "Marked “${item.title}” as watched"
+                    else -> "Removed “${item.title}” from Continue Watching"
+                }
+                restoreAfterRefresh = true
+                refreshKey++
+            }
+        }
+    }
+    // registered after the HOME handler, so it wins while the menu is open
+    BackHandler(enabled = menuItem != null) { closeMenu() }
 
     // Design on a fixed 960x540 dp canvas, then scale it to fit any TV
     // (720p..8K, any density). Keeps proportions identical everywhere.
@@ -368,7 +454,7 @@ private fun Dashboard() {
         contentAlignment = Alignment.Center,
     ) {
       val scale = minOf(maxWidth / DESIGN_W, maxHeight / DESIGN_H)
-      Box(
+      if (contentShown) Box(
         Modifier
             .size(DESIGN_W, DESIGN_H)
             .graphicsLayer { scaleX = scale; scaleY = scale },
@@ -401,6 +487,18 @@ private fun Dashboard() {
             }
             WifiIcon(net, Modifier.size(15.dp))
         }
+        // subtle "update available" chip under the clock (reachable with D-pad Up)
+        val showUpdate = update is Updater.State.Available || update is Updater.State.Downloading ||
+            update is Updater.State.Installing || update is Updater.State.NeedsPermission ||
+            (update is Updater.State.Failed && (update as Updater.State.Failed).release != null)
+        if (showUpdate) {
+            UpdateChip(
+                Updater.describe(update),
+                onClick = { scope.launch { Updater.primaryAction(ctx) } },
+                onFocus = { railFocused = false; navSound() },
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = 36.dp, top = 50.dp),
+            )
+        }
 
         // details row on top, full-width carousel below it — the block sits just above
         // the dock and grows upward, so the carousel spans the full width from the left.
@@ -414,8 +512,10 @@ private fun Dashboard() {
             if (media.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 Rail(
-                    media, firstPoster, Modifier.fillMaxWidth(),
+                    media, firstPoster, cardFocus, Modifier.fillMaxWidth(),
+                    onLongPress = { menuItem = it },
                     onFocusItem = { index, item ->
+                        railFocused = true
                         slideDir = if (index >= heroIndex) 1 else -1
                         heroIndex = index
                         heroItem = item
@@ -426,6 +526,12 @@ private fun Dashboard() {
             }
         }
 
+        notice?.let {
+            Txt(
+                it, Color(0xFFBFD0EA), 12.sp, FontWeight.Medium,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp),
+            )
+        }
         if (editMode) {
             Txt(
                 "Editing dock   ·   ◀ ▶ reorder    OK hide    Back done",
@@ -436,24 +542,29 @@ private fun Dashboard() {
         Dock(
             apps = visibleApps,
             editMode = editMode,
-            onFocusColor = { ambient = it },
+            onFocusColor = { ambient = it; railFocused = false },
             onLaunch = { app -> runCatching { ctx.startActivity(app.launch) } },
             onEnterEdit = { editMode = true },
             onMove = moveApp,
             onToggleHide = toggleHide,
             onExitEdit = { editMode = false },
             onOpenSettings = openSettings,
-            onNav = navSound,
+            onNav = { railFocused = false; navSound() },
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
         )
+        menuItem?.let { CardMenu(it, onAction = onMenuAction, onDismiss = closeMenu) }
       }
-      if (showIntro) LogoIntro(onDone = { showIntro = false })
+      if (showIntro) LogoIntro(
+          onRisen = { introRisen = true },
+          onDone = { showIntro = false; StartupTrace.mark("intro done") },
+      )
+      LaunchedEffect(Unit) { StartupTrace.mark("first composition") }
     }
 }
 
 /** Brand intro: logo rises up + fades in with a soft glow (echoes ribinroy.com's GSAP reveal), then dissolves. */
 @Composable
-private fun BoxScope.LogoIntro(onDone: () -> Unit) {
+private fun BoxScope.LogoIntro(onRisen: () -> Unit, onDone: () -> Unit) {
     // power3.out-style strong ease-out, matching the site's hero reveal
     val power3Out = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
     val rise = remember { Animatable(0f) }
@@ -469,7 +580,10 @@ private fun BoxScope.LogoIntro(onDone: () -> Unit) {
         1f, 1.14f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Reverse), label = "glow",
     )
     LaunchedEffect(Unit) {
+        StartupTrace.mark("intro rise start")
         rise.animateTo(1f, tween(760, easing = power3Out))
+        StartupTrace.mark("intro rise end")
+        onRisen()
         delay(360)
         fadeOut = true
     }
@@ -523,7 +637,7 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
                 Spacer(Modifier.height(5.dp))
                 Txt(state.title, Color.White, 32.sp, FontWeight.ExtraBold, maxLines = 1)
                 Spacer(Modifier.height(8.dp))
-                Txt(listOfNotNull(state.year, state.subtitle).joinToString(" · "), Color(0xFFAEB6C4), 13.sp, FontWeight.Medium)
+                Txt(state.detailsLine, Color(0xFFAEB6C4), 13.sp, FontWeight.Medium)
                 Spacer(Modifier.height(14.dp))
                 Box(Modifier.width(150.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(0.18f))) {
                     Box(
@@ -545,8 +659,11 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
 
 @Composable
 /** Shared navigation chime (calm bell, long smooth fade). Returns a play() callback. */
-private fun rememberNavSound(): () -> Unit {
+private fun rememberNavSound(enabled: Boolean, volume: Float): () -> Unit {
     val ctx = LocalContext.current
+    // read live inside the stable callback, so Settings changes apply without re-creating it
+    val enabledNow by androidx.compose.runtime.rememberUpdatedState(enabled)
+    val volumeNow by androidx.compose.runtime.rememberUpdatedState(volume)
     val pool = remember {
         // 4 streams so quick moves let the long tails overlap instead of cutting off
         SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
@@ -561,8 +678,8 @@ private fun rememberNavSound(): () -> Unit {
     // programmatic focus (logo intro / launch, list loading, returning from an app).
     return remember {
         {
-            if (android.os.SystemClock.uptimeMillis() - NavInput.lastUserMoveAt < 400L) {
-                runCatching { pool.play(id, 0.55f, 0.55f, 1, 0, 1f) }
+            if (enabledNow && android.os.SystemClock.uptimeMillis() - NavInput.lastUserMoveAt < 400L) {
+                runCatching { pool.play(id, volumeNow, volumeNow, 1, 0, 1f) }
             }
             Unit
         }
@@ -570,7 +687,7 @@ private fun rememberNavSound(): () -> Unit {
 }
 
 @Composable
-private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit, onAmbient: (Color) -> Unit, onMove: () -> Unit) {
+private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, currentFocus: FocusRequester, modifier: Modifier = Modifier, onLongPress: (MediaItem) -> Unit, onFocusItem: (Int, MediaItem) -> Unit, onAmbient: (Color) -> Unit, onMove: () -> Unit) {
     val listState = rememberLazyListState()
     var focusedIndex by remember { mutableStateOf(0) }
     var armed by remember { mutableStateOf(false) } // no chime on the very first focus
@@ -593,11 +710,17 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
             contentPadding = PaddingValues(start = 52.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
         ) {
             itemsIndexed(items) { i, item ->
+                // currentFocus tracks the focused card (clamped if the list shrank) so focus
+                // can be restored there after the options menu / a refresh.
+                val isCurrent = i == focusedIndex.coerceAtMost(items.lastIndex)
                 PosterCard(
                     item,
-                    if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    Modifier
+                        .then(if (i == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                        .then(if (isCurrent) Modifier.focusRequester(currentFocus) else Modifier),
                     onFocus = { focused -> focusedIndex = i; onFocusItem(i, focused) },
                     onAmbient = onAmbient,
+                    onLongPress = { onLongPress(item) },
                 )
             }
         }
@@ -616,12 +739,14 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
 }
 
 @Composable
-private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: (MediaItem) -> Unit, onAmbient: (Color) -> Unit) {
+private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: (MediaItem) -> Unit, onAmbient: (Color) -> Unit, onLongPress: () -> Unit) {
     val ctx = LocalContext.current
     var focused by remember { mutableStateOf(false) }
     // per-poster ambient colour: starts from the item's hint, upgraded to the
     // poster's dominant colour once artwork loads (#2).
     var cardColor by remember(item.id) { mutableStateOf(item.color) }
+    val paletteScope = rememberCoroutineScope()
+    var downAt by remember { mutableStateOf(-1L) }
     // drive the dashboard ambient from this card while it's focused (on focus, and
     // again once the dominant colour has been extracted from the poster).
     LaunchedEffect(focused, cardColor) { if (focused) onAmbient(cardColor) }
@@ -642,22 +767,27 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
             .width(cardW).height(150.dp)
             .scale(scale)
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus(item) } else focused = false }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                launchMedia(ctx, item)
-            }
+            // Short OK = play; hold OK >= 450 ms = options menu. Timed by hand (like the dock's
+            // AppTile) because combinedClickable's long-press gets hijacked by the system here.
+            .onKeyEvent { e -> handleSelectKey(e.nativeKeyEvent, downAt, { downAt = it }, onClick = { launchMedia(ctx, item) }, onLongPress = onLongPress) }
+            .focusable()
             .clip(shape)
             .background(Brush.linearGradient(listOf(cardColor, cardColor.copy(alpha = 0.5f)))),
     ) {
         if (item.posterUrl != null) {
             // allowHardware(false) so Palette can read pixels for the dominant colour (#2)
             val request = remember(item.posterUrl) {
-                ImageRequest.Builder(ctx).data(item.posterUrl).allowHardware(false).build()
+                ImageRequest.Builder(ctx).data(item.posterUrl).allowHardware(false)
+                    .apply { item.posterHeaders.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
             }
             // once the poster loads, fade + gently zoom it in (settles 1.08x -> 1x)
-            // instead of popping in hard.
+            // instead of popping in hard. Plain AsyncImage (no per-card subcomposition —
+            // much cheaper to compose on the low-end stick); the shimmer sits underneath.
             var loaded by remember(item.posterUrl) { mutableStateOf(false) }
             val reveal by animateFloatAsState(if (loaded) 1f else 0f, tween(460), label = "reveal")
-            SubcomposeAsyncImage(
+            if (reveal < 1f) Shimmer(Modifier.fillMaxSize())
+            AsyncImage(
                 model = request,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
@@ -666,15 +796,18 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
                     val s = 1.08f - 0.08f * reveal
                     scaleX = s; scaleY = s
                 },
-                loading = { Shimmer(Modifier.fillMaxSize()) },
                 onSuccess = { state ->
                     (state.result.drawable as? BitmapDrawable)?.bitmap?.let { bmp ->
-                        cardColor = dominantColor(bmp, item.color)
                         // adopt the actual image ratio so the card matches what loaded
                         if (bmp.height > 0) cardAspect = (bmp.width.toFloat() / bmp.height).coerceIn(0.5f, 1.85f)
+                        // Palette is CPU-heavy (100-200 ms per poster on the stick) — never on main.
+                        paletteScope.launch {
+                            cardColor = withContext(Dispatchers.Default) { dominantColor(bmp, item.color) }
+                        }
                     }
                     loaded = true
                 },
+                onError = { loaded = true }, // drop the shimmer; the card's colour gradient shows
             )
         }
         // title scrim: full-height gradient (transparent top -> dark bottom) so the
@@ -690,6 +823,11 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
         ))
         Txt(item.title, Color.White, 10.5.sp, FontWeight.Bold,
             Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 7.dp, bottom = 9.dp))
+        // which app this opens in (Plex, Jellyfin, YouTube…): tiny icon, top-right. Hidden on
+        // the highlighted card — fades out with the focus rim (fa) and back in on blur.
+        if (fa < 0.999f) item.launchPackage?.let {
+            SourceBadge(it, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).graphicsLayer { alpha = 1f - fa })
+        }
         // progress
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(0.22f))) {
             Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(3.dp).background(Color.White))
@@ -698,8 +836,176 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
         // wash out / dim the poster. Scale + this rim + the room's ambient glow mark focus.
         if (fa > 0.001f) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = fa }
-                .border(2.5.dp, Color.White.copy(0.95f), shape))
+                .border(1.5.dp, Color.White.copy(0.95f), shape))
         }
+    }
+}
+
+private fun isSelectKey(code: Int) = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+    code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+
+/**
+ * Manual OK handling: short press -> [onClick], held >= 450 ms -> [onLongPress] (fired
+ * while still held, on the key-repeat / FLAG_LONG_PRESS event, or on release). Consumes
+ * select keys (so the system can't grab the long press). [downAt] < 0 means the DOWN
+ * didn't land on this element (e.g. the press that opened/closed a menu), so its UP is
+ * ignored instead of triggering a stray click.
+ */
+private fun handleSelectKey(
+    ev: android.view.KeyEvent, downAt: Long, setDownAt: (Long) -> Unit,
+    onClick: () -> Unit, onLongPress: () -> Unit,
+): Boolean {
+    if (!isSelectKey(ev.keyCode)) return false
+    when (ev.action) {
+        android.view.KeyEvent.ACTION_DOWN -> when {
+            ev.repeatCount == 0 -> setDownAt(android.os.SystemClock.uptimeMillis())
+            // still held: open the long-press action right away (no need to let go), and
+            // disarm so the eventual UP doesn't also click
+            downAt >= 0 && (ev.isLongPress || android.os.SystemClock.uptimeMillis() - downAt >= 450L) -> {
+                setDownAt(-1L)
+                onLongPress()
+            }
+        }
+        android.view.KeyEvent.ACTION_UP -> {
+            if (downAt >= 0) {
+                val held = android.os.SystemClock.uptimeMillis() - downAt
+                setDownAt(-1L)
+                if (held >= 450L) onLongPress() else onClick()
+            }
+        }
+    }
+    return true
+}
+
+/** Open the app that owns [item] (its normal launcher entry). */
+private fun openOwnerApp(ctx: Context, item: MediaItem) {
+    val pkg = item.launchPackage ?: return
+    val pm = ctx.packageManager
+    val intent = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg) ?: return
+    runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+enum class CardAction { PLAY, OPEN_APP, MARK_WATCHED, REMOVE }
+
+/** Long-press options for a Continue Watching card: dark glass sheet, D-pad navigable. */
+@Composable
+private fun BoxScope.CardMenu(item: MediaItem, onAction: (MediaItem, CardAction) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val canOpenApp = remember(item.launchPackage) {
+        item.launchPackage?.let { p ->
+            ctx.packageManager.getLeanbackLaunchIntentForPackage(p) ?: ctx.packageManager.getLaunchIntentForPackage(p)
+        } != null
+    }
+    val options = buildList {
+        add(CardAction.PLAY to if (item.progress > 0.01f) "Resume" else "Play")
+        if (canOpenApp) add(CardAction.OPEN_APP to "Open in ${item.source}")
+        if (MediaActions.canMarkWatched(item)) add(CardAction.MARK_WATCHED to "Mark as watched")
+        add(CardAction.REMOVE to "Remove from Continue Watching")
+    }
+    // one requester per row: Up/Down are moved by hand so focus can never fall through to
+    // the rail cards behind the sheet (2-D focus search would happily pick them).
+    val rows = remember(options.size) { List(options.size) { FocusRequester() } }
+    LaunchedEffect(Unit) { runCatching { rows[0].requestFocus() } }
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(180)) }
+    // dim scrim over the dashboard
+    Box(Modifier.matchParentSize().graphicsLayer { alpha = appear.value }.background(Color(0xB805070D)))
+    Column(
+        Modifier
+            .align(Alignment.Center)
+            .width(300.dp)
+            .graphicsLayer {
+                alpha = appear.value
+                val s = 0.96f + 0.04f * appear.value
+                scaleX = s; scaleY = s
+            }
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF1A2130), Color(0xFF11161F))),
+                RoundedCornerShape(18.dp),
+            )
+            .border(1.dp, Color.White.copy(0.14f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 16.dp),
+    ) {
+        Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            item.launchPackage?.let { SourceBadge(it, size = 18.dp); Spacer(Modifier.width(9.dp)) }
+            Column {
+                Txt(item.title, Color.White, 15.sp, FontWeight.ExtraBold, maxLines = 1)
+                Txt(item.detailsLine, Color(0xFF9AA3B2), 11.sp, FontWeight.Medium, maxLines = 1)
+            }
+        }
+        options.forEachIndexed { i, (action, label) ->
+            MenuRow(
+                label,
+                onUp = { if (i > 0) runCatching { rows[i - 1].requestFocus() } },
+                onDown = { if (i < rows.lastIndex) runCatching { rows[i + 1].requestFocus() } },
+                modifier = Modifier.focusRequester(rows[i]),
+                destructive = action == CardAction.REMOVE,
+                onClick = { onAction(item, action) },
+                onBack = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(
+    label: String, onUp: () -> Unit, onDown: () -> Unit, modifier: Modifier, destructive: Boolean,
+    onClick: () -> Unit, onBack: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    var downAt by remember { mutableStateOf(-1L) }
+    val shape = RoundedCornerShape(11.dp)
+    val bg by animateFloatAsState(if (focused) 1f else 0f, tween(110), label = "menuRow")
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { e ->
+                val ev = e.nativeKeyEvent
+                when {
+                    isSelectKey(ev.keyCode) -> handleSelectKey(ev, downAt, { downAt = it }, onClick = onClick, onLongPress = onClick)
+                    ev.action != android.view.KeyEvent.ACTION_DOWN -> false
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_BACK -> { onBack(); true }
+                    // focus stays trapped inside the menu: every direction is handled here
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP -> { onUp(); true }
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { onDown(); true }
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+                        ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                    else -> false
+                }
+            }
+            .focusable()
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.92f * bg), shape)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val fg = when {
+            focused -> Color(0xFF0A0E16)
+            destructive -> Color(0xFFFF9C9C)
+            else -> Color(0xFFE6EAF2)
+        }
+        Txt(label, fg, 13.sp, FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** Small rounded app-icon badge; renders nothing until/unless the icon is available. */
+@Composable
+private fun SourceBadge(pkg: String, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 13.dp) {
+    val ctx = LocalContext.current
+    val icon by produceState(AppIcons.peek(pkg), pkg) { value = AppIcons.badge(ctx, pkg) }
+    val bmp = icon ?: return
+    val shape = RoundedCornerShape(size * 0.28f)
+    Box(
+        modifier
+            .size(size)
+            .shadow(3.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .background(Color.Black.copy(alpha = 0.45f), shape)
+            .border(0.5.dp, Color.White.copy(alpha = 0.18f), shape)
+            .clip(shape),
+    ) {
+        Image(bmp, contentDescription = null, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -846,6 +1152,24 @@ private fun AppTile(
         if (editMode) {
             Box(Modifier.fillMaxSize().border(2.dp, Color(0xFF8FB9FF), shape))
         }
+    }
+}
+
+@Composable
+private fun UpdateChip(text: String, onClick: () -> Unit, onFocus: () -> Unit, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    var downAt by remember { mutableStateOf(-1L) }
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier
+            .onFocusChanged { if (it.isFocused && !focused) onFocus(); focused = it.isFocused }
+            .onKeyEvent { e -> handleSelectKey(e.nativeKeyEvent, downAt, { downAt = it }, onClick, onClick) }
+            .focusable()
+            .background(if (focused) Color.White.copy(0.92f) else Color.White.copy(0.08f), shape)
+            .border(1.dp, Color.White.copy(if (focused) 0f else 0.16f), shape)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+    ) {
+        Txt("⬆  $text", if (focused) Color(0xFF0A0E16) else Color(0xFFCFE0FF), 10.5.sp, FontWeight.SemiBold, maxLines = 1)
     }
 }
 

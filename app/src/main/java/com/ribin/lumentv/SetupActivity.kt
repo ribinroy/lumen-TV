@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Standalone in-app setup for Plex + Jellyfin backends. */
 class SetupActivity : ComponentActivity() {
@@ -70,6 +71,7 @@ private fun SetupScreen(onDone: () -> Unit) {
     var jfPass by remember { mutableStateOf("") }
     var jfStatus by remember { mutableStateOf("") }
     var jfCode by remember { mutableStateOf("") }
+    var jfChoices by remember { mutableStateOf(emptyList<JellyfinAuth.Server>()) }
 
     var plexUrl by remember(cfg) { mutableStateOf(cfg?.plexUrl ?: "") }
     var plexToken by remember(cfg) { mutableStateOf(cfg?.plexToken ?: "") }
@@ -96,7 +98,20 @@ private fun SetupScreen(onDone: () -> Unit) {
 
             // ---- Jellyfin ----
             SectionHeader("Jellyfin")
-            LabeledField("Server URL", jfUrl, { jfUrl = it }, hint = "http://192.168.0.x:8096")
+            LabeledField("Server URL", jfUrl, { jfUrl = it }, hint = "http://192.168.0.x:8096 (or https:// if remote)")
+            CleartextWarning(jfUrl)
+            if (jfChoices.isNotEmpty()) {
+                androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    jfChoices.forEach { server ->
+                        ActionButton("${server.name} · ${server.url}", filled = false) {
+                            jfUrl = server.url
+                            jfChoices = emptyList()
+                            jfStatus = "Using ${server.name} — now sign in"
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             LabeledField("Username", jfUser, { jfUser = it })
             LabeledField("Password", jfPass, { jfPass = it }, password = true)
             Spacer(Modifier.height(12.dp))
@@ -128,9 +143,15 @@ private fun SetupScreen(onDone: () -> Unit) {
                                 jfStatus = "No server found — enter the URL and retry"
                                 return@launch
                             }
-                            url = servers.first()
+                            if (servers.size > 1) {
+                                // several answered: let the user pick instead of trusting the first
+                                jfChoices = servers
+                                jfStatus = "Found ${servers.size} servers — pick yours, then sign in again"
+                                return@launch
+                            }
+                            url = servers.first().url
                             jfUrl = url
-                            jfStatus = "Using $url"
+                            jfStatus = "Using ${servers.first().name} ($url)"
                         }
                         if (!JellyfinAuth.quickConnectEnabled(url)) {
                             jfStatus = "Enable Quick Connect on your Jellyfin server first"
@@ -168,7 +189,8 @@ private fun SetupScreen(onDone: () -> Unit) {
 
             // ---- Plex ----
             SectionHeader("Plex")
-            LabeledField("Server URL", plexUrl, { plexUrl = it }, hint = "http://192.168.0.x:32400")
+            LabeledField("Server URL", plexUrl, { plexUrl = it }, hint = "http://192.168.0.x:32400 (or https:// if remote)")
+            CleartextWarning(plexUrl)
             LabeledField("Token", plexToken, { plexToken = it }, password = true)
             Spacer(Modifier.height(12.dp))
             androidx.compose.foundation.layout.Row(
@@ -178,9 +200,11 @@ private fun SetupScreen(onDone: () -> Unit) {
                     plexStatus = "Saving…"
                     scope.launch {
                         SettingsStore.savePlex(context, plexUrl, plexToken)
-                        // Optional quick validation.
-                        val items = PlexClient.onDeck(plexUrl, plexToken)
-                        plexStatus = if (items.isNotEmpty()) "Saved ✓ (${items.size} items)" else "Saved ✓"
+                        // Validate: a failed request must not look like success.
+                        plexStatus = PlexClient.onDeckResult(plexUrl, plexToken).fold(
+                            onSuccess = { items -> if (items.isNotEmpty()) "Saved ✓ (${items.size} items)" else "Saved ✓" },
+                            onFailure = { "Saved, but couldn't reach the server — check the URL and token" },
+                        )
                     }
                 }
                 ActionButton("Sign in with PIN", filled = false) {
@@ -249,6 +273,17 @@ private fun Text(
         text = text,
         style = TextStyle(color = color, fontSize = size, fontWeight = weight),
     )
+}
+
+/** S4: plain http is only allowed to LAN hosts — say so before the user hits Connect. */
+@Composable
+private fun CleartextWarning(url: String) {
+    val parsed = url.trim().toHttpUrlOrNull() ?: return
+    if (!parsed.isHttps && !isPrivateHost(parsed.host)) {
+        Text("⚠ Plain http:// is only allowed on your home network. Use https:// for a remote server.",
+            size = 13.sp, color = Color(0xFFE7B24A))
+        Spacer(Modifier.height(12.dp))
+    }
 }
 
 @Composable
