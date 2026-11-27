@@ -21,7 +21,11 @@ object MediaActions {
     fun canMarkWatched(item: MediaItem) = item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN
 
     /** Mark the item as played on its server. True on success. */
-    suspend fun markWatched(context: Context, item: MediaItem): Boolean = withContext(Dispatchers.IO) {
+    /** Mark watched on every server the card stands for (a merged card has two copies). */
+    suspend fun markWatched(context: Context, item: MediaItem): Boolean =
+        item.allCopies.map { markWatchedOne(context, it) }.any { it }
+
+    private suspend fun markWatchedOne(context: Context, item: MediaItem): Boolean = withContext(Dispatchers.IO) {
         val c = SettingsStore.read(context)
         runCatching {
             when (item.origin) {
@@ -49,6 +53,11 @@ object MediaActions {
      * (and always for Watch Next) hide it locally. True if it's gone from the rail.
      */
     suspend fun remove(context: Context, item: MediaItem): Boolean {
+        item.alternatives.forEach { removeOne(context, it) }
+        return removeOne(context, item)
+    }
+
+    private suspend fun removeOne(context: Context, item: MediaItem): Boolean {
         val server = withContext(Dispatchers.IO) {
             val c = SettingsStore.read(context)
             runCatching {

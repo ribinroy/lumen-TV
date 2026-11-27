@@ -14,6 +14,9 @@ import java.util.concurrent.TimeUnit
  * pool keeps thread and socket count low on the ~2 GB stick, instead of each
  * client object spinning up its own. OkHttp recommends a single shared instance.
  */
+/** External-id schemes both servers report (Plex `Guid`, Jellyfin `ProviderIds`). */
+internal val PROVIDERS = setOf("imdb", "tmdb", "tvdb")
+
 internal object Http {
     /**
      * Default client: 8s connect/read timeouts, 15s overall per call. The cleartext guard
@@ -110,7 +113,7 @@ object MediaRepository {
                 } else emptyList()
             }
             val wn = async { WatchNextClient.load(context) }
-            Pair(jellyfin.await() + plex.await(), wn.await())
+            Pair(mergeAcrossServers(jellyfin.await() + plex.await()), wn.await())
         }
 
         // De-dupe Watch Next against the API results by normalized title (case-
@@ -126,6 +129,55 @@ object MediaRepository {
     }
 
     private fun String.normalizeTitle(): String = trim().lowercase()
+
+    private val SXE = Regex("""\bS(\d+)\s*E(\d+)\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * The same title on Plex AND Jellyfin (LumenPlay links both) shows once, like LumenPlay's
+     * merged library: same IMDb / TMDb / TVDb id, or — when a copy has no ids — the same
+     * normalised title + year (episodes: series + SxEy). The most recently played copy wins
+     * (its progress, resume point and server open in LumenPlay); the others ride along as
+     * [MediaItem.alternatives]. Copies on one server are never merged with each other. With
+     * both servers present the rail is ordered by when each title was last played.
+     */
+    internal fun mergeAcrossServers(items: List<MediaItem>): List<MediaItem> {
+        if (items.map { it.origin }.distinct().size < 2) return items
+        val groups = ArrayList<MutableList<MediaItem>>()
+        for (item in items) {
+            val group = groups.firstOrNull { g -> g.none { it.origin == item.origin } && g.any { sameTitle(it, item) } }
+            if (group != null) group += item else groups += mutableListOf(item)
+        }
+        val merged = groups.map { g ->
+            val best = g.maxBy { it.lastPlayedMs } // first wins a tie (keeps the source order)
+            if (g.size == 1) best else best.copy(alternatives = g.filter { it !== best })
+        }
+        return merged.withIndex()
+            .sortedWith(compareByDescending<IndexedValue<MediaItem>> { it.value.lastPlayedMs }.thenBy { it.index })
+            .map { it.value }
+    }
+
+    private fun sameTitle(a: MediaItem, b: MediaItem): Boolean {
+        if (a.looksLikeEpisode != b.looksLikeEpisode) return false
+        if (a.providerIds.any { it in b.providerIds }) return true
+        // both carry an id of the same scheme and none matched: different titles
+        val schemesA = a.providerIds.mapTo(HashSet()) { it.substringBefore(':') }
+        if (b.providerIds.any { it.substringBefore(':') in schemesA }) return false
+        // a copy without (comparable) ids: normalised title + year / series + SxEy
+        val ka = fallbackKey(a)
+        val kb = fallbackKey(b)
+        if (ka == kb) return true
+        // a movie whose year one server doesn't know: the title alone
+        return !a.looksLikeEpisode && (a.year == null || b.year == null) && ka.substringBefore('|') == kb.substringBefore('|')
+    }
+
+    /** Title + year for movies; series + SxEy for episodes (an episode's year varies by server). */
+    private fun fallbackKey(m: MediaItem): String {
+        val title = m.title.normalizeTitle().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        return if (m.looksLikeEpisode) {
+            val sxe = SXE.find(m.subtitle)?.let { "s${it.groupValues[1].toInt()}e${it.groupValues[2].toInt()}" } ?: m.subtitle.normalizeTitle()
+            "$title|$sxe"
+        } else "$title|${m.year.orEmpty()}"
+    }
 
     /** True if a Plex or Jellyfin server is configured (used to tell "offline" from "not set up"). */
     suspend fun isConfigured(context: Context): Boolean {

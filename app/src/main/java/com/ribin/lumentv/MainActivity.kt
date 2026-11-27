@@ -876,8 +876,13 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
             Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 7.dp, bottom = 9.dp))
         // which app this opens in (Plex, Jellyfin, YouTube…): tiny icon, top-right. Hidden on
         // the highlighted card — fades out with the focus rim (fa) and back in on blur.
-        if (fa < 0.999f) item.launchPackage?.let {
-            SourceBadge(it, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).graphicsLayer { alpha = 1f - fa })
+        // A title on both servers (merged) stacks the other server's mark under it.
+        if (fa < 0.999f) {
+            val pkgs = remember(item) { item.allCopies.mapNotNull { it.launchPackage }.distinct() }
+            if (pkgs.isNotEmpty()) Column(
+                Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).graphicsLayer { alpha = 1f - fa },
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) { pkgs.forEach { SourceBadge(it) } }
         }
         // progress
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(0.22f))) {

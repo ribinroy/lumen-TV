@@ -46,11 +46,23 @@ data class MediaItem(
     /** Saved resume position on the server (ms), if any. */
     val positionMs: Long? = null,
     /**
+     * External ids ("imdb:tt0111161", "tmdb:278", "tvdb:81189") — the same title on Plex and
+     * Jellyfin shares them, so Continue Watching shows it once (see [mergeAcrossServers]).
+     */
+    val providerIds: Set<String> = emptySet(),
+    /** When it was last played on its server (epoch ms; 0 = unknown). */
+    val lastPlayedMs: Long = 0L,
+    /** The same title on the other server(s): kept behind this card (marks, actions, fallback). */
+    val alternatives: List<MediaItem> = emptyList(),
+    /**
      * Key for hiding this row locally ("Remove from Continue Watching"). Includes the
      * progress, so resuming the title later (progress changes) brings it back.
      */
     val hideKey: String = "${origin.name}:$id@${(progress * 1000).toInt()}",
 )
+
+/** This card plus the copies merged behind it. */
+val MediaItem.allCopies: List<MediaItem> get() = listOf(this) + alternatives
 
 /** Where a Continue Watching item came from. */
 enum class Origin { PLEX, JELLYFIN, WATCH_NEXT, OTHER }

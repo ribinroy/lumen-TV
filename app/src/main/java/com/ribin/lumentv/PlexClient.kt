@@ -32,7 +32,7 @@ object PlexClient {
         runCatching {
             val base = baseUrl.trimUrl()
             val req = Request.Builder()
-                .url("$base/library/onDeck")
+                .url("$base/library/onDeck?includeGuids=1")
                 .header("Accept", "application/json")
                 .header("X-Plex-Token", token)
                 .build()
@@ -155,6 +155,19 @@ object PlexClient {
             origin = Origin.PLEX,
             serverId = machineId,
             positionMs = viewOffset.takeIf { it > 0L },
+            providerIds = guids(obj),
+            lastPlayedMs = obj.optLong("lastViewedAt", 0L) * 1000L,
         )
+    }
+
+    /** includeGuids=1: `"Guid": [{"id": "imdb://tt…"}, {"id": "tmdb://…"}]` → "imdb:tt…". */
+    private fun guids(obj: JSONObject): Set<String> {
+        val arr = obj.optJSONArray("Guid") ?: return emptySet()
+        return (0 until arr.length()).mapNotNullTo(HashSet()) { i ->
+            val raw = arr.optJSONObject(i)?.optString("id").orEmpty()
+            val scheme = raw.substringBefore("://", "").lowercase()
+            val value = raw.substringAfter("://", "").trim()
+            if (scheme in PROVIDERS && value.isNotEmpty()) "$scheme:${value.lowercase()}" else null
+        }
     }
 }

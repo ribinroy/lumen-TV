@@ -71,14 +71,19 @@ object LumenPlayLink {
      * False → the caller falls back to the server's own app.
      */
     suspend fun openTitle(context: Context, item: MediaItem): Boolean {
+        if (UiPrefs.read(context).openIn != OPEN_IN_LUMENPLAY) return false
+        // a merged card: the chosen (most recently played) copy first, then the other server's
+        val keys = withContext(Dispatchers.IO) { serverKeys(context) } ?: return false
+        return item.allCopies.any { openCopy(context, it, keys) }
+    }
+
+    private fun openCopy(context: Context, item: MediaItem, keys: Set<String>): Boolean {
         val kind = when (item.origin) {
             Origin.PLEX -> "plex"
             Origin.JELLYFIN -> "jellyfin"
             else -> return false
         }
-        if (UiPrefs.read(context).openIn != OPEN_IN_LUMENPLAY) return false
         val link = lumenPlayLink(kind, item.serverId, item.id, item.positionMs) ?: return false
-        val keys = withContext(Dispatchers.IO) { serverKeys(context) } ?: return false
         if ("$kind:${item.serverId}" !in keys) return false
         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(link))
             .setClassName(LinkContract.LUMENPLAY_PACKAGE, LinkContract.LUMENPLAY_ACTIVITY)

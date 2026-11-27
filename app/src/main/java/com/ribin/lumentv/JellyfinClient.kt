@@ -69,7 +69,7 @@ object JellyfinClient {
             val base = baseUrl.trimUrl()
             val url = "$base/Users/$userId/Items/Resume" +
                 "?Limit=16&MediaTypes=Video" +
-                "&Fields=ProductionYear,SeriesName,ParentIndexNumber,IndexNumber"
+                "&Fields=ProductionYear,SeriesName,ParentIndexNumber,IndexNumber,ProviderIds"
             val req = Request.Builder()
                 .url(url)
                 .header("X-Emby-Token", token)
@@ -144,6 +144,20 @@ object JellyfinClient {
             origin = Origin.JELLYFIN,
             serverId = obj.optString("ServerId").ifBlank { null },
             positionMs = (userData?.optLong("PlaybackPositionTicks", 0L) ?: 0L).div(10_000L).takeIf { it > 0L },
+            providerIds = providerIds(obj.optJSONObject("ProviderIds")),
+            lastPlayedMs = userData?.optString("LastPlayedDate").orEmpty().let { d ->
+                if (d.isBlank()) 0L else runCatching { java.time.Instant.parse(d).toEpochMilli() }.getOrDefault(0L)
+            },
         )
+    }
+
+    /** `"ProviderIds": {"Imdb": "tt…", "Tmdb": "…", "Tvdb": "…"}` → "imdb:tt…" (Plex's scheme). */
+    private fun providerIds(ids: JSONObject?): Set<String> {
+        if (ids == null) return emptySet()
+        return ids.keys().asSequence().mapNotNullTo(HashSet()) { k ->
+            val scheme = k.lowercase()
+            val value = ids.optString(k).trim()
+            if (scheme in PROVIDERS && value.isNotEmpty()) "$scheme:${value.lowercase()}" else null
+        }
     }
 }
