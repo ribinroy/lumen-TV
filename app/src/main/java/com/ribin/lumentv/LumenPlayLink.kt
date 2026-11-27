@@ -65,6 +65,39 @@ object LumenPlayLink {
         }
     }
 
+    /**
+     * Open a Plex / Jellyfin card in LumenPlay (resume position included) when the user
+     * prefers it, LumenPlay is the genuine app and it has that card's server configured.
+     * False → the caller falls back to the server's own app.
+     */
+    suspend fun openTitle(context: Context, item: MediaItem): Boolean {
+        val kind = when (item.origin) {
+            Origin.PLEX -> "plex"
+            Origin.JELLYFIN -> "jellyfin"
+            else -> return false
+        }
+        if (UiPrefs.read(context).openIn != OPEN_IN_LUMENPLAY) return false
+        val link = lumenPlayLink(kind, item.serverId, item.id, item.positionMs) ?: return false
+        val keys = withContext(Dispatchers.IO) { serverKeys(context) } ?: return false
+        if ("$kind:${item.serverId}" !in keys) return false
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(link))
+            .setClassName(LinkContract.LUMENPLAY_PACKAGE, LinkContract.LUMENPLAY_ACTIVITY)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        return runCatching { context.startActivity(intent); true }
+            .onFailure { Log.w(TAG, "couldn't open LumenPlay: ${it.javaClass.simpleName}") }
+            .getOrDefault(false)
+    }
+
+    /** LumenPlay's configured servers ("plex:<id>"), no tokens; null if unavailable. */
+    private fun serverKeys(context: Context): Set<String>? {
+        if (!providerTrusted(context.packageManager)) return null
+        return runCatching {
+            context.contentResolver.call(
+                Uri.parse("content://${LinkContract.AUTHORITY}"), LinkContract.METHOD_SERVER_KEYS, null, null,
+            )?.getStringArrayList(LinkContract.KEY_SERVER_KEYS)?.toSet()
+        }.getOrNull()
+    }
+
     /** Ask LumenPlay's provider; null if it's absent, untrusted or refuses us. */
     private fun fetch(context: Context): LinkedServers? {
         if (!providerTrusted(context.packageManager)) return null

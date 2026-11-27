@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.graphics.drawable.BitmapDrawable
 import coil.compose.AsyncImage
@@ -147,6 +148,21 @@ private fun netStatus(ctx: Context): NetStatus {
  * can't be handled.
  */
 private fun launchMedia(ctx: Context, item: MediaItem) {
+    // Plex / Jellyfin cards open in LumenPlay when it's installed, has the server and the
+    // user hasn't chosen "Server app" (Settings); otherwise the owning app as before.
+    if ((item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN) && LumenPlayLink.isAvailable(ctx)) {
+        val owner = ctx as? androidx.lifecycle.LifecycleOwner
+        if (owner != null) {
+            owner.lifecycleScope.launch {
+                if (!LumenPlayLink.openTitle(ctx, item)) launchInOwnerApp(ctx, item)
+            }
+            return
+        }
+    }
+    launchInOwnerApp(ctx, item)
+}
+
+private fun launchInOwnerApp(ctx: Context, item: MediaItem) {
     // Watch Next items carry a raw intent: URI written by another app. It's sanitised
     // and pinned to the row's system-stamped owner package before launch (S1); if it
     // doesn't validate we fall through to just opening the owner app.

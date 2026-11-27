@@ -153,6 +153,8 @@ object PlexClient {
             isEpisode = isEpisode,
             posterHeaders = if (posterUrl != null) mapOf("X-Plex-Token" to token) else emptyMap(),
             origin = Origin.PLEX,
+            serverId = machineId,
+            positionMs = viewOffset.takeIf { it > 0L },
         )
     }
 }

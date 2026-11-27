@@ -30,7 +30,12 @@ data class UiSettings(
     val navSoundLevel: String = "medium",
     /** Watch Next rows the user removed from Continue Watching (local hide; key = title + owner). */
     val hiddenWatchNext: Set<String> = emptySet(),
+    /** Where Continue Watching cards open: [OPEN_IN_LUMENPLAY] (when installed) or [OPEN_IN_SERVER_APP]. */
+    val openIn: String = OPEN_IN_LUMENPLAY,
 )
+
+const val OPEN_IN_LUMENPLAY = "lumenplay"
+const val OPEN_IN_SERVER_APP = "server"
 
 /** SoundPool volume for a chime level. Medium = the original 0.55. */
 fun navSoundVolume(level: String): Float = when (level) {
@@ -62,6 +67,7 @@ object UiPrefs {
     private val HIDDEN_WATCH_NEXT = stringSetPreferencesKey("hidden_watch_next")
     private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
     private val LAST_GEO = stringPreferencesKey("last_geo")
+    private val OPEN_IN = stringPreferencesKey("open_in")
 
     fun uiSettingsFlow(context: Context): Flow<UiSettings> =
         context.uiPrefsDataStore.data.map { prefs ->
@@ -78,6 +84,7 @@ object UiPrefs {
                 navSound = prefs[NAV_SOUND] ?: true,
                 navSoundLevel = prefs[NAV_SOUND_LEVEL] ?: "medium",
                 hiddenWatchNext = prefs[HIDDEN_WATCH_NEXT] ?: emptySet(),
+                openIn = prefs[OPEN_IN] ?: OPEN_IN_LUMENPLAY,
             )
         }
 
@@ -101,6 +108,10 @@ object UiPrefs {
 
     suspend fun setNavSound(context: Context, value: Boolean) {
         context.uiPrefsDataStore.edit { it[NAV_SOUND] = value }
+    }
+
+    suspend fun setOpenIn(context: Context, value: String) {
+        context.uiPrefsDataStore.edit { it[OPEN_IN] = value }
     }
 
     suspend fun setNavSoundLevel(context: Context, value: String) {

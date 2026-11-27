@@ -433,7 +433,31 @@ private fun MediaServerRows() {
                 Spacer(Modifier.width(16.dp))
                 ValuePill(if (linked) "Linked" else "Sync")
             }
+            OpenInRow()
         }
+    }
+}
+
+/** "Open titles in: LumenPlay / Server app" — where Continue Watching cards open. */
+@Composable
+private fun OpenInRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings by rememberUiSettings()
+    val inPlay = settings.openIn == OPEN_IN_LUMENPLAY
+    CardRow(onClick = {
+        scope.launch { UiPrefs.setOpenIn(context, if (inPlay) OPEN_IN_SERVER_APP else OPEN_IN_LUMENPLAY) }
+    }) {
+        Column(Modifier.weight(1f)) {
+            T("Open titles in", 17.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            T(
+                if (inPlay) "Continue Watching resumes in LumenPlay" else "Continue Watching opens the Plex / Jellyfin app",
+                13.sp, FontWeight.Normal, Muted,
+            )
+        }
+        Spacer(Modifier.width(16.dp))
+        ValuePill(if (inPlay) "LumenPlay" else "Server app")
     }
 }
 

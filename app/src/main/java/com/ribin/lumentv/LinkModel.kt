@@ -18,6 +18,10 @@ internal object LinkContract {
     const val AUTHORITY = "com.ribin.lumenplay.serverlink"
     const val METHOD_GET_SERVERS = "getServers"
     const val KEY_PAYLOAD = "payload"
+    /** Token-free list of LumenPlay's configured servers: ["plex:<id>", "jellyfin:<id>"]. */
+    const val METHOD_SERVER_KEYS = "serverKeys"
+    const val KEY_SERVER_KEYS = "serverKeys"
+    const val LUMENPLAY_ACTIVITY = "com.ribin.lumenplay.MainActivity"
 
     /** Value stored in SettingsStore for servers that came from LumenPlay. */
     const val SOURCE_LUMENPLAY = "lumenplay"
@@ -50,6 +54,26 @@ internal object LinkTrust {
         return certSha256.all { normalize(it) in pins }
     }
 }
+
+/**
+ * lumenplay://play?server=<plex|jellyfin>:<serverId>&id=<itemId>[&pos=<ms>] for a card, or
+ * null if the item can't be addressed (unknown server id, odd ids). Mirrors LumenPlay's
+ * strict parser, so a link we build is always one it accepts.
+ */
+internal fun lumenPlayLink(kind: String, serverId: String?, itemId: String, positionMs: Long?): String? {
+    if (kind != "plex" && kind != "jellyfin") return null
+    if (serverId == null || !LINK_SERVER_ID.matches(serverId)) return null
+    val idOk = if (kind == "plex") LINK_PLEX_ITEM.matches(itemId) else LINK_JELLYFIN_ITEM.matches(itemId)
+    if (!idOk) return null
+    val pos = positionMs?.takeIf { it in 1..LINK_MAX_POSITION_MS }?.let { "&pos=$it" }.orEmpty()
+    return "lumenplay://play?server=$kind:$serverId&id=$itemId$pos"
+}
+
+private val LINK_SERVER_ID = Regex("^[A-Za-z0-9-]{1,64}$")
+private val LINK_PLEX_ITEM = Regex("^[0-9]{1,12}$")
+private val LINK_JELLYFIN_ITEM =
+    Regex("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+private const val LINK_MAX_POSITION_MS = 48L * 60 * 60 * 1000
 
 internal data class LinkedPlex(
     val baseUrl: String,

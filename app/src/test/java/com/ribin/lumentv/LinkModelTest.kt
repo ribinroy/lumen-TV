@@ -99,4 +99,26 @@ class LinkModelTest {
         assertFalse(evil.contains("Token=\""))
         assertTrue(jellyfinAuthHeader(" ").contains("DeviceId=\"lumentv\""))
     }
+
+    // --- lumenplay:// links for cards ---------------------------------------------------
+
+    @Test fun buildsPlexAndJellyfinLinks() {
+        assertEquals(
+            "lumenplay://play?server=plex:abc123&id=4567&pos=60000",
+            lumenPlayLink("plex", "abc123", "4567", 60000L),
+        )
+        val jf = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        assertEquals("lumenplay://play?server=jellyfin:srv1&id=$jf", lumenPlayLink("jellyfin", "srv1", jf, null))
+    }
+
+    @Test fun refusesUnaddressableItems() {
+        assertNull(lumenPlayLink("plex", null, "1", null))                  // server id unknown
+        assertNull(lumenPlayLink("plex", "a/b", "1", null))
+        assertNull(lumenPlayLink("plex", "abc", "/library/metadata/1", null))
+        assertNull(lumenPlayLink("jellyfin", "abc", "123", null))
+        assertNull(lumenPlayLink("watchnext", "abc", "1", null))
+        // out-of-range positions are dropped, not sent
+        assertEquals("lumenplay://play?server=plex:a&id=1", lumenPlayLink("plex", "a", "1", -5L))
+        assertEquals("lumenplay://play?server=plex:a&id=1", lumenPlayLink("plex", "a", "1", 0L))
+    }
 }

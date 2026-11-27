@@ -142,6 +142,8 @@ object JellyfinClient {
             launchPackage = "org.jellyfin.androidtv",
             isEpisode = isEpisode,
             origin = Origin.JELLYFIN,
+            serverId = obj.optString("ServerId").ifBlank { null },
+            positionMs = (userData?.optLong("PlaybackPositionTicks", 0L) ?: 0L).div(10_000L).takeIf { it > 0L },
         )
     }
 }

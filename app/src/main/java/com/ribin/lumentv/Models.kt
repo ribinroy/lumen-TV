@@ -41,6 +41,10 @@ data class MediaItem(
     /** Extra HTTP headers for the poster request (e.g. X-Plex-Token — never in the URL). */
     val posterHeaders: Map<String, String> = emptyMap(),
     val origin: Origin = Origin.OTHER, // which backend produced it (decides the long-press actions)
+    /** Plex machineIdentifier / Jellyfin ServerId — lets LumenPlay open the same title. */
+    val serverId: String? = null,
+    /** Saved resume position on the server (ms), if any. */
+    val positionMs: Long? = null,
     /**
      * Key for hiding this row locally ("Remove from Continue Watching"). Includes the
      * progress, so resuming the title later (progress changes) brings it back.
