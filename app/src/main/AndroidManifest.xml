@@ -8,6 +8,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Read Android TV's cross-app "Watch Next" (Continue Watching) list.
+         protectionLevel=normal, so it's auto-granted to a sideloaded app. -->
+    <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
+
+    <!-- Write the device sleep/screen-off timeout from Settings. signature|privileged,
+         so NOT auto-granted; grant after install over adb:
+         pm grant com.ribin.lumentv android.permission.WRITE_SECURE_SETTINGS -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
     <!-- See other launchers' apps without QUERY_ALL_PACKAGES -->
     <queries>
         <intent>
@@ -17,6 +27,14 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <!-- Resolve/launch arbitrary Watch Next deep links (intent_uri) under
+             Android 11 package visibility. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
         </intent>
     </queries>
 

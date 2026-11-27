@@ -1,8 +1,11 @@
 package com.ribin.lumentv
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -32,9 +35,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -171,6 +176,12 @@ private fun SettingsScreen() {
 
             item {
                 Spacer(Modifier.height(22.dp))
+                SectionLabel("Device")
+            }
+            item { SleepTimeoutRow() }
+
+            item {
+                Spacer(Modifier.height(22.dp))
                 SectionLabel("Apps")
                 T("Hide apps or reorder them in the dock", 13.sp, FontWeight.Normal, Muted, Modifier.padding(start = 2.dp, top = 2.dp, bottom = 8.dp))
             }
@@ -264,6 +275,114 @@ private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
             T(subtitle, 13.sp, FontWeight.Normal, Muted)
         }
         T("›", 26.sp, FontWeight.Normal, Muted)
+    }
+}
+
+// Device sleep-timeout presets: label -> milliseconds. Int.MAX_VALUE = "Never".
+private val SLEEP_PRESETS: List<Pair<String, Int>> = listOf(
+    "30 sec" to 30_000,
+    "1 min" to 60_000,
+    "5 min" to 300_000,
+    "10 min" to 600_000,
+    "30 min" to 1_800_000,
+    "Never" to Int.MAX_VALUE,
+)
+
+/** Read the current device sleep timeout (ms): Settings.Secure first, Settings.System fallback. */
+private fun readSleepTimeout(context: Context): Int {
+    val resolver = context.contentResolver
+    runCatching { Settings.Secure.getInt(resolver, "sleep_timeout") }
+        .getOrNull()?.let { if (it != 0) return it }
+    runCatching { Settings.System.getInt(resolver, "screen_off_timeout") }
+        .getOrNull()?.let { if (it != 0) return it }
+    return 60_000
+}
+
+/**
+ * Write the sleep timeout to the system. Writes both Settings.Secure "sleep_timeout"
+ * and Settings.System "screen_off_timeout" (devices honour one or the other). Returns
+ * true if at least one write succeeded; false means WRITE_SECURE_SETTINGS isn't granted.
+ */
+private fun applySleepTimeout(context: Context, ms: Int): Boolean {
+    val resolver = context.contentResolver
+    var ok = false
+    try {
+        Settings.Secure.putInt(resolver, "sleep_timeout", ms)
+        ok = true
+    } catch (e: SecurityException) {
+        Log.w("SettingsActivity", "Secure sleep_timeout write denied", e)
+    }
+    try {
+        Settings.System.putInt(resolver, "screen_off_timeout", ms)
+        ok = true
+    } catch (e: SecurityException) {
+        Log.w("SettingsActivity", "System screen_off_timeout write denied", e)
+    }
+    return ok
+}
+
+/** Nearest preset label for an arbitrary ms value. */
+private fun sleepLabelFor(ms: Int): String =
+    SLEEP_PRESETS.minByOrNull { kotlin.math.abs(it.second.toLong() - ms.toLong()) }?.first ?: "1 min"
+
+/** A tappable row that cycles through sleep-timeout presets and writes them to the system. */
+@Composable
+private fun SleepTimeoutRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings by rememberUiSettings()
+
+    // Source of truth is the live system value; fall back to the last saved preset.
+    var ms by remember {
+        mutableStateOf(
+            readSleepTimeout(context).takeIf { it > 0 }
+                ?: settings.sleepTimeoutMs.takeIf { it > 0 } ?: 60_000,
+        )
+    }
+    var denied by remember {
+        mutableStateOf(
+            context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") !=
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    val label = sleepLabelFor(ms)
+    val subtitle = if (denied) {
+        "Can't change it — grant permission via adb"
+    } else {
+        "Screen turns off after $label of inactivity"
+    }
+
+    CardRow(onClick = {
+        val curIdx = SLEEP_PRESETS.indexOfFirst { it.first == label }.coerceAtLeast(0)
+        val next = SLEEP_PRESETS[(curIdx + 1) % SLEEP_PRESETS.size]
+        val wrote = applySleepTimeout(context, next.second)
+        denied = !wrote
+        if (wrote) {
+            ms = next.second
+            scope.launch { UiPrefs.setSleepTimeoutMs(context, next.second) }
+        }
+    }) {
+        Column(Modifier.weight(1f)) {
+            T("Sleep timeout", 17.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            T(subtitle, 13.sp, FontWeight.Normal, Muted)
+        }
+        Spacer(Modifier.width(16.dp))
+        ValuePill(label)
+    }
+}
+
+@Composable
+private fun ValuePill(label: String) {
+    Box(
+        Modifier
+            .background(Color(0x14FFFFFF), RoundedCornerShape(10.dp))
+            .border(1.dp, BorderC, RoundedCornerShape(10.dp))
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        T(label, 14.sp, FontWeight.SemiBold, Accent)
     }
 }
 

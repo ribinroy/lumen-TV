@@ -2,6 +2,8 @@ package com.ribin.lumentv
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.SoundPool
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
@@ -43,6 +45,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -81,9 +84,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -144,6 +149,19 @@ private fun netStatus(ctx: Context): NetStatus {
  * can't be handled.
  */
 private fun launchMedia(ctx: Context, item: MediaItem) {
+    // Watch Next items carry a raw intent: URI (not a plain https link) — parse it
+    // with URI_INTENT_SCHEME and launch as a new task. Tried first.
+    val wnOpened = item.launchIntentUri?.let { uri ->
+        runCatching {
+            val intent = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    } ?: false
+    if (wnOpened) return
+
     val opened = item.deepLink?.let { link ->
         runCatching {
             val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).apply {
@@ -317,7 +335,10 @@ private fun Dashboard() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (statusText.isNotEmpty()) {
-                Txt(statusText, Color(0xFFEEF1F6), 15.sp, FontWeight.Medium)
+                // soft drop shadow keeps the clock/weather legible over a bright
+                // background (e.g. the night moon) — no boxed scrim behind it.
+                Txt(statusText, Color(0xFFEEF1F6), 15.sp, FontWeight.Medium,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1f), 10f))
             }
             WifiIcon(net, Modifier.size(15.dp))
         }
@@ -462,36 +483,35 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
 
 @Composable
 private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit, onAmbient: (Color) -> Unit) {
+    val ctx = LocalContext.current
     val listState = rememberLazyListState()
-    val density = LocalDensity.current
     var focusedIndex by remember { mutableStateOf(0) }
-    BoxWithConstraints(modifier) {
-        // how many WHOLE cards fit — scroll by full pages so a card is never half-cut
-        val cardPx = with(density) { 100.dp.toPx() }
-        val gapPx = with(density) { 16.dp.toPx() }
-        val startPadPx = with(density) { 24.dp.toPx() }
-        val columns = maxOf(1, floor((constraints.maxWidth - startPadPx) / (cardPx + gapPx)).toInt())
-        // Slide the visible window ONE card at a time: when focus steps past either
-        // edge, the window shifts by a single item (next pops in, far one pops out),
-        // instead of jumping a whole page. Snapping to a whole item keeps cards whole.
-        var windowStart by remember { mutableStateOf(0) }
-        LaunchedEffect(focusedIndex, columns, items.size) {
-            val maxStart = maxOf(0, items.size - columns)
-            val newStart = when {
-                focusedIndex < windowStart -> focusedIndex
-                focusedIndex > windowStart + columns - 1 -> focusedIndex - columns + 1
-                else -> windowStart
-            }.coerceIn(0, maxStart)
-            if (newStart != windowStart || listState.firstVisibleItemIndex != newStart) {
-                windowStart = newStart
-                runCatching { listState.animateScrollToItem(newStart) }
-            }
-        }
+    // soft "beem" that fades out, on each focus move (not on first focus)
+    val soundPool = remember {
+        SoundPool.Builder().setMaxStreams(2).setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+        ).build()
+    }
+    val soundId = remember { soundPool.load(ctx, R.raw.nav_move, 1) }
+    DisposableEffect(Unit) { onDispose { soundPool.release() } }
+    var armed by remember { mutableStateOf(false) }
+    // Anchor the focused card to the LEFT edge: scrolling it to the start slides cards
+    // on its left off (they dissolve under the left fade, toward the title side). Because
+    // LazyRow clamps at the end, the highlight only drifts right once fully scrolled.
+    LaunchedEffect(focusedIndex) {
+        runCatching { listState.animateScrollToItem(focusedIndex) }
+        if (armed) runCatching { soundPool.play(soundId, 0.6f, 0.6f, 1, 0, 1f) } else armed = true
+    }
+    Box(modifier.fillMaxWidth()) {
         LazyRow(
             state = listState,
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
+            // focused card rests at 40dp (clear of the fade); the card to its left ends
+            // well inside the 40dp fade so it dissolves rather than showing a hard sliver.
+            contentPadding = PaddingValues(start = 40.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
         ) {
             itemsIndexed(items) { i, item ->
                 PosterCard(
@@ -502,6 +522,9 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
                 )
             }
         }
+        // left-edge gradient: cards scrolling off the left fade into the title side.
+        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(40.dp)
+            .background(Brush.horizontalGradient(listOf(Color(0xFF05070D), Color(0x0005070D)))))
     }
 }
 
@@ -516,29 +539,24 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
     // again once the dominant colour has been extracted from the poster).
     LaunchedEffect(focused, cardColor) { if (focused) onAmbient(cardColor) }
     val shape = RoundedCornerShape(12.dp)
-    // snappy spring for the zoom; short tweens for glow + glass fade
+    // Fixed height so the rail aligns; WIDTH follows the artwork aspect ratio, so
+    // landscape art (Watch Next 16:9 thumbs) gets a landscape card and posters stay
+    // portrait. Animated so it settles smoothly if the loaded image differs from the hint.
+    var cardAspect by remember(item.id) { mutableStateOf(item.aspectRatio) }
+    val cardW by animateDpAsState(
+        (150.dp * cardAspect).coerceIn(84.dp, 238.dp),
+        spring(dampingRatio = 0.85f, stiffness = 500f), label = "cardW",
+    )
+    // snappy spring for the zoom; short tween for the focus rim fade
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, spring(dampingRatio = 0.7f, stiffness = 1100f), label = "scale")
-    val fa by animateFloatAsState(if (focused) 1f else 0f, tween(120), label = "glass")
+    val fa by animateFloatAsState(if (focused) 1f else 0f, tween(120), label = "rim")
     Box(
         modifier
-            .width(100.dp).height(150.dp)
+            .width(cardW).height(150.dp)
             .scale(scale)
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus(item) } else focused = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 launchMedia(ctx, item)
-            }
-            // centered colored glow behind the card (not an offset drop-shadow)
-            .drawBehind {
-                if (fa > 0.001f) {
-                    val r = size.maxDimension * 0.62f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            listOf(cardColor.copy(alpha = 0.5f * fa), Color.Transparent),
-                            center = center, radius = r,
-                        ),
-                        radius = r, center = center,
-                    )
-                }
             }
             .clip(shape)
             .background(Brush.linearGradient(listOf(cardColor, cardColor.copy(alpha = 0.5f)))),
@@ -551,43 +569,40 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
             SubcomposeAsyncImage(
                 model = request,
                 contentDescription = item.title,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().clip(shape),
                 loading = { Shimmer(Modifier.fillMaxSize()) },
                 onSuccess = { state ->
-                    (state.result.drawable as? BitmapDrawable)?.bitmap?.let {
-                        cardColor = dominantColor(it, item.color)
+                    (state.result.drawable as? BitmapDrawable)?.bitmap?.let { bmp ->
+                        cardColor = dominantColor(bmp, item.color)
+                        // adopt the actual image ratio so the card matches what loaded
+                        if (bmp.height > 0) cardAspect = (bmp.width.toFloat() / bmp.height).coerceIn(0.5f, 1.85f)
                     }
                 },
             )
         }
-        // title scrim + title
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(62.dp)
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.9f)))))
-        Txt(item.title, Color.White, 12.sp, FontWeight.Bold,
+        // title scrim: full-height gradient (transparent top -> dark bottom) so the
+        // darkening eases in with no hard band edge that reads as a "cut-off" line.
+        Box(Modifier.matchParentSize().background(
+            Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.Transparent,
+                    0.55f to Color.Transparent,
+                    1.0f to Color.Black.copy(0.92f),
+                ),
+            ),
+        ))
+        Txt(item.title, Color.White, 10.5.sp, FontWeight.Bold,
             Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 7.dp, bottom = 9.dp))
         // progress
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(0.22f))) {
             Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(3.dp).background(Color.White))
         }
-        // ---- LIQUID GLASS (animated fade) ----
+        // ---- FOCUS RIM: a clean bright border only — no frosted overlay that would
+        // wash out / dim the poster. Scale + this rim + the room's ambient glow mark focus.
         if (fa > 0.001f) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fa }) {
-                // uniform frosted-glass base — continuous across the whole card (no cut-off)
-                Box(Modifier.fillMaxSize().background(Color.White.copy(0.09f)))
-                // specular highlight: bright top-left fading SMOOTHLY all the way to the bottom
-                Box(Modifier.fillMaxSize().background(
-                    Brush.linearGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.White.copy(0.48f),
-                            0.30f to Color.White.copy(0.15f),
-                            0.65f to Color.White.copy(0.05f),
-                            1.00f to Color.White.copy(0.01f),
-                        ),
-                    ),
-                ))
-                // luminous rim
-                Box(Modifier.fillMaxSize().border(1.5.dp, Color.White.copy(0.9f), shape))
-            }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fa }
+                .border(2.5.dp, Color.White.copy(0.95f), shape))
         }
     }
 }
@@ -641,9 +656,7 @@ private fun Dock(
                     modifier = if (i == 0) Modifier.focusRequester(firstTile) else Modifier,
                 )
             }
-        }
-        GlassGroup {
-            DockButton("▦") { onOpenSettings() }
+            // Settings lives as the last icon in the SAME pill (no separate dock box).
             DockButton("⚙") { onOpenSettings() }
         }
     }
@@ -797,12 +810,12 @@ private fun greeting(): String {
 }
 
 @Composable
-private fun Txt(text: String, color: Color, size: TextUnit, weight: FontWeight, modifier: Modifier = Modifier) {
+private fun Txt(text: String, color: Color, size: TextUnit, weight: FontWeight, modifier: Modifier = Modifier, shadow: Shadow? = null) {
     androidx.compose.foundation.text.BasicText(
         text = text,
         modifier = modifier,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
-        style = TextStyle(color = color, fontSize = size, fontWeight = weight, fontFamily = Manrope),
+        style = TextStyle(color = color, fontSize = size, fontWeight = weight, fontFamily = Manrope, shadow = shadow),
     )
 }

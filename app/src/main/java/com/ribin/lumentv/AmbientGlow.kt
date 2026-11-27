@@ -25,9 +25,9 @@ import androidx.compose.ui.graphics.lerp
 fun AmbientGlow(target: Color, modifier: Modifier = Modifier) {
     val amb by animateColorAsState(target, tween(5500), label = "amb")
     val tr = rememberInfiniteTransition(label = "amb-drift")
-    val p1 by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(78_000, easing = LinearEasing), RepeatMode.Reverse), label = "p1")
-    val p2 by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(104_000, easing = LinearEasing), RepeatMode.Reverse), label = "p2")
-    val p3 by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(126_000, easing = LinearEasing), RepeatMode.Reverse), label = "p3")
+    val p1 by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(17_000, easing = LinearEasing), RepeatMode.Reverse), label = "p1")
+    val p2 by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(23_000, easing = LinearEasing), RepeatMode.Reverse), label = "p2")
+    val p3 by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(29_000, easing = LinearEasing), RepeatMode.Reverse), label = "p3")
 
     val c1 = amb
     val c2 = lerp(amb, Color(0xFF78B4FF), 0.32f)
@@ -44,8 +44,8 @@ fun AmbientGlow(target: Color, modifier: Modifier = Modifier) {
                 radius = r, center = Offset(cx, cy),
             )
         }
-        blob(w * (0.02f + 0.11f * p1), h * (-0.06f + 0.12f * p1), 720f * (1f + 0.14f * p1), c1, 0.34f)
-        blob(w * (0.98f - 0.09f * p2), h * (0.18f + 0.08f * p2), 620f * (1.05f - 0.13f * p2), c2, 0.30f)
-        blob(w * (0.40f + 0.07f * p3), h * (1.05f - 0.10f * p3), 560f * (1f + 0.12f * p3), c3, 0.26f)
+        blob(w * (0.04f + 0.34f * p1), h * (-0.05f + 0.30f * p1), 720f * (1f + 0.18f * p1), c1, 0.34f)
+        blob(w * (0.96f - 0.32f * p2), h * (0.12f + 0.30f * p2), 620f * (1.08f - 0.18f * p2), c2, 0.30f)
+        blob(w * (0.42f + 0.30f * p3), h * (1.06f - 0.34f * p3), 560f * (1f + 0.20f * p3), c3, 0.26f)
     }
 }

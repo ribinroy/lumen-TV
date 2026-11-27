@@ -7,6 +7,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalContext
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -22,6 +23,8 @@ data class UiSettings(
     val tempUnit: String = "C", // "C" or "F"
     val hiddenApps: Set<String> = emptySet(),
     val appOrder: List<String> = emptyList(),
+    /** Last-chosen device sleep timeout in ms (Int.MAX_VALUE = Never); -1 = never set. */
+    val sleepTimeoutMs: Int = -1,
 )
 
 /**
@@ -40,6 +43,7 @@ object UiPrefs {
     private val TEMP_UNIT = stringPreferencesKey("temp_unit")
     private val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
     private val APP_ORDER = stringPreferencesKey("app_order")
+    private val SLEEP_TIMEOUT_MS = intPreferencesKey("sleep_timeout_ms")
 
     fun uiSettingsFlow(context: Context): Flow<UiSettings> =
         context.uiPrefsDataStore.data.map { prefs ->
@@ -53,6 +57,7 @@ object UiPrefs {
                     ?.split("\n")
                     ?.filter { it.isNotBlank() }
                     ?: emptyList(),
+                sleepTimeoutMs = prefs[SLEEP_TIMEOUT_MS] ?: -1,
             )
         }
 
@@ -72,6 +77,10 @@ object UiPrefs {
 
     suspend fun setTempUnit(context: Context, value: String) {
         context.uiPrefsDataStore.edit { it[TEMP_UNIT] = value }
+    }
+
+    suspend fun setSleepTimeoutMs(context: Context, value: Int) {
+        context.uiPrefsDataStore.edit { it[SLEEP_TIMEOUT_MS] = value }
     }
 
     suspend fun setHiddenApps(context: Context, hidden: Set<String>) {

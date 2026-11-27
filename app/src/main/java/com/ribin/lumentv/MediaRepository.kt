@@ -43,11 +43,10 @@ object MediaRepository {
      */
     suspend fun loadContinueWatching(context: Context): List<MediaItem> {
         val config = SettingsStore.read(context)
-        if (!config.jellyfinReady() && !config.plexReady()) {
-            return emptyList() // no server configured -> UI shows the "Connect a server" card
-        }
 
-        val merged = coroutineScope {
+        // Fetch everything concurrently. Watch Next needs no server config, so it
+        // runs regardless — the rail can be populated by it alone (no Plex/Jellyfin).
+        val (apiItems, watchNext) = coroutineScope {
             val jellyfin = async {
                 if (config.jellyfinReady()) {
                     JellyfinClient.continueWatching(
@@ -60,11 +59,22 @@ object MediaRepository {
                     PlexClient.onDeck(config.plexUrl, config.plexToken)
                 } else emptyList()
             }
-            jellyfin.await() + plex.await()
+            val wn = async { WatchNextClient.load(context) }
+            Pair(jellyfin.await() + plex.await(), wn.await())
         }
 
-        return merged
+        // De-dupe Watch Next against the API results by normalized title (case-
+        // insensitive): a title already shown via Plex/Jellyfin shouldn't also
+        // appear from Watch Next.
+        val apiTitles = apiItems.mapTo(HashSet()) { it.title.normalizeTitle() }
+        val watchNextOnly = watchNext.filter { it.title.normalizeTitle() !in apiTitles }
+
+        // API items first (richer metadata/art), then remaining Watch Next
+        // (already sorted most-recently-engaged first).
+        return apiItems + watchNextOnly
     }
+
+    private fun String.normalizeTitle(): String = trim().lowercase()
 
     /** True if a Plex or Jellyfin server is configured (used to tell "offline" from "not set up"). */
     suspend fun isConfigured(context: Context): Boolean {

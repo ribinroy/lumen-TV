@@ -35,6 +35,8 @@ data class MediaItem(
     val source: String,         // "Plex" | "Jellyfin"
     val launchPackage: String?, // package to open when selected
     val deepLink: String? = null, // optional deep link to resume the exact title
+    val launchIntentUri: String? = null, // raw intent: URI_INTENT_SCHEME string (Watch Next)
+    val aspectRatio: Float = 2f / 3f, // poster width/height; 2:3 portrait default, ~1.78 for 16:9 art
 )
 
 /** Pick a pleasant dominant color from a bitmap for the ambient glow. */

@@ -74,8 +74,30 @@ object PlexClient {
 
     private fun parseItem(base: String, token: String, machineId: String?, obj: JSONObject): MediaItem {
         val id = obj.optString("ratingKey").ifBlank { obj.optString("key") }
-        val title = obj.optString("title")
-        val subtitle = obj.optString("grandparentTitle").ifBlank { obj.optString("type") }
+
+        // For an episode the CARD shows the series name; the hero shows the episode
+        // detail. So: title = series (grandparentTitle), subtitle = "{episode} · S{s}E{e}".
+        // Movies keep title = movie title, subtitle = type ("movie").
+        val isEpisode = obj.optString("type") == "episode"
+        val title: String
+        val subtitle: String
+        if (isEpisode) {
+            val episodeTitle = obj.optString("title")
+            val season = obj.optInt("parentIndex", -1)
+            val episode = obj.optInt("index", -1)
+            val marker = if (season >= 0 && episode >= 0) "S${season}E${episode}"
+                else if (episode >= 0) "E$episode" else null
+            title = obj.optString("grandparentTitle").ifBlank { episodeTitle }
+            subtitle = when {
+                marker != null && episodeTitle.isNotBlank() -> "$episodeTitle · $marker"
+                marker != null -> marker
+                episodeTitle.isNotBlank() -> episodeTitle
+                else -> "Episode"
+            }
+        } else {
+            title = obj.optString("title")
+            subtitle = obj.optString("grandparentTitle").ifBlank { obj.optString("type") }
+        }
         val year = obj.optInt("year", -1).let { if (it > 0) it.toString() else null }
 
         val viewOffset = obj.optLong("viewOffset", 0L)

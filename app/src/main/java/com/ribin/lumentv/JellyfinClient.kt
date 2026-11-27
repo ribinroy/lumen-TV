@@ -86,17 +86,17 @@ object JellyfinClient {
         val name = obj.optString("Name")
         val isEpisode = type == "Episode"
 
+        // Episode: CARD shows the series name, hero shows "{Episode Name} · S1E10".
         val title = if (isEpisode) obj.optString("SeriesName").ifBlank { name } else name
         val subtitle = if (isEpisode) {
             val season = obj.optInt("ParentIndexNumber", -1)
             val episode = obj.optInt("IndexNumber", -1)
-            buildString {
-                if (season >= 0) append("S$season")
-                if (episode >= 0) {
-                    if (isNotEmpty()) append(" · ")
-                    append("E$episode")
-                }
-                if (isEmpty()) append(name)
+            val marker = if (season >= 0 && episode >= 0) "S${season}E${episode}"
+                else if (episode >= 0) "E$episode" else null
+            when {
+                marker != null && name.isNotBlank() -> "$name · $marker"
+                marker != null -> marker
+                else -> name
             }
         } else {
             type.ifBlank { "Movie" }
