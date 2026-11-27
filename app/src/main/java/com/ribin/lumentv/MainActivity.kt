@@ -138,6 +138,30 @@ private fun netStatus(ctx: Context): NetStatus {
     }
 }
 
+/**
+ * Launch a Continue Watching item: try its deep link (resumes the exact title in
+ * the owning app, #1); fall back to just opening the app if there's no link or it
+ * can't be handled.
+ */
+private fun launchMedia(ctx: Context, item: MediaItem) {
+    val opened = item.deepLink?.let { link ->
+        runCatching {
+            val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).apply {
+                item.launchPackage?.let { setPackage(it) }
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            ctx.startActivity(view)
+            true
+        }.getOrDefault(false)
+    } ?: false
+    if (opened) return
+    item.launchPackage?.let { pkg ->
+        val pm = ctx.packageManager
+        val intent = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)
+        if (intent != null) runCatching { ctx.startActivity(intent) }
+    }
+}
+
 /** Filter out hidden apps and apply the saved order (ordered first, remainder keeps load order). */
 private fun orderApps(apps: List<AppInfo>, order: List<String>, hidden: Set<String>): List<AppInfo> {
     val visible = apps.filter { it.packageName !in hidden }
@@ -437,7 +461,7 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
 }
 
 @Composable
-private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit) {
+private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit, onAmbient: (Color) -> Unit) {
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     var focusedIndex by remember { mutableStateOf(0) }
@@ -458,19 +482,27 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
             contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
         ) {
             itemsIndexed(items) { i, item ->
-                PosterCard(item, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier) { focused ->
-                    focusedIndex = i
-                    onFocusItem(i, focused)
-                }
+                PosterCard(
+                    item,
+                    if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    onFocus = { focused -> focusedIndex = i; onFocusItem(i, focused) },
+                    onAmbient = onAmbient,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: (MediaItem) -> Unit) {
+private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: (MediaItem) -> Unit, onAmbient: (Color) -> Unit) {
     val ctx = LocalContext.current
     var focused by remember { mutableStateOf(false) }
+    // per-poster ambient colour: starts from the item's hint, upgraded to the
+    // poster's dominant colour once artwork loads (#2).
+    var cardColor by remember(item.id) { mutableStateOf(item.color) }
+    // drive the dashboard ambient from this card while it's focused (on focus, and
+    // again once the dominant colour has been extracted from the poster).
+    LaunchedEffect(focused, cardColor) { if (focused) onAmbient(cardColor) }
     val shape = RoundedCornerShape(12.dp)
     // snappy spring for the zoom; short tweens for glow + glass fade
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, spring(dampingRatio = 0.7f, stiffness = 1100f), label = "scale")
@@ -481,11 +513,7 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
             .scale(scale)
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus(item) } else focused = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                item.launchPackage?.let { pkg ->
-                    val pm = ctx.packageManager
-                    val intent = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)
-                    if (intent != null) runCatching { ctx.startActivity(intent) }
-                }
+                launchMedia(ctx, item)
             }
             // centered colored glow behind the card (not an offset drop-shadow)
             .drawBehind {
@@ -493,7 +521,7 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
                     val r = size.maxDimension * 0.62f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            listOf(item.color.copy(alpha = 0.5f * fa), Color.Transparent),
+                            listOf(cardColor.copy(alpha = 0.5f * fa), Color.Transparent),
                             center = center, radius = r,
                         ),
                         radius = r, center = center,
@@ -501,14 +529,23 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
                 }
             }
             .clip(shape)
-            .background(Brush.linearGradient(listOf(item.color, item.color.copy(alpha = 0.5f)))),
+            .background(Brush.linearGradient(listOf(cardColor, cardColor.copy(alpha = 0.5f)))),
     ) {
         if (item.posterUrl != null) {
+            // allowHardware(false) so Palette can read pixels for the dominant colour (#2)
+            val request = remember(item.posterUrl) {
+                ImageRequest.Builder(ctx).data(item.posterUrl).allowHardware(false).build()
+            }
             SubcomposeAsyncImage(
-                model = item.posterUrl,
+                model = request,
                 contentDescription = item.title,
                 modifier = Modifier.fillMaxSize().clip(shape),
                 loading = { Shimmer(Modifier.fillMaxSize()) },
+                onSuccess = { state ->
+                    (state.result.drawable as? BitmapDrawable)?.bitmap?.let {
+                        cardColor = dominantColor(it, item.color)
+                    }
+                },
             )
         }
         // title scrim + title
