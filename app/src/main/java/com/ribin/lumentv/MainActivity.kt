@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
             android.util.Log.d(INPUT_TAG, "key ${android.view.KeyEvent.keyCodeToString(event.keyCode)} source=${event.source}")
+            if (event.keyCode in NAV_KEYS) NavInput.lastUserMoveAt = android.os.SystemClock.uptimeMillis()
         }
         val forward = when (event.keyCode) {
             android.view.KeyEvent.KEYCODE_PAGE_DOWN -> true
@@ -263,13 +264,23 @@ class MainActivity : ComponentActivity() {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastStepAt < 110L) return
         lastStepAt = now
+        NavInput.lastUserMoveAt = now // wheel steps count as user moves (chime plays)
         val code = if (forward) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
         super.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
         super.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
     }
 
-    private companion object { const val INPUT_TAG = "LumenInput" }
+    private companion object {
+        const val INPUT_TAG = "LumenInput"
+        val NAV_KEYS = setOf(
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+            android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+        )
+    }
 }
+
+/** When the user last pressed a direction / rolled the wheel — gates the nav chime. */
+private object NavInput { @Volatile var lastUserMoveAt = 0L }
 
 @Composable
 private fun Dashboard() {
@@ -546,7 +557,16 @@ private fun rememberNavSound(): () -> Unit {
     }
     val id = remember { pool.load(ctx, R.raw.nav_move, 1) }
     DisposableEffect(Unit) { onDispose { pool.release() } }
-    return remember { { runCatching { pool.play(id, 0.55f, 0.55f, 1, 0, 1f) }; Unit } }
+    // Only chime when focus moved because the USER pressed a direction just now — never for
+    // programmatic focus (logo intro / launch, list loading, returning from an app).
+    return remember {
+        {
+            if (android.os.SystemClock.uptimeMillis() - NavInput.lastUserMoveAt < 400L) {
+                runCatching { pool.play(id, 0.55f, 0.55f, 1, 0, 1f) }
+            }
+            Unit
+        }
+    }
 }
 
 @Composable
