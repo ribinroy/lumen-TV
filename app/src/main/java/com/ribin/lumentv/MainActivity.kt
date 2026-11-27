@@ -578,8 +578,10 @@ private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: M
     // on its left off (they dissolve under the left fade, toward the title side). Because
     // LazyRow clamps at the end, the highlight only drifts right once fully scrolled.
     LaunchedEffect(focusedIndex) {
-        runCatching { listState.animateScrollToItem(focusedIndex) }
+        // chime FIRST (instantly, in sync with the key press), then run the scroll animation —
+        // playing after the scroll made it late and fall outside the user-move window.
         if (armed) onMove() else armed = true
+        runCatching { listState.animateScrollToItem(focusedIndex) }
     }
     Box(modifier.fillMaxWidth()) {
         LazyRow(
