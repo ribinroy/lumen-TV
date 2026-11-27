@@ -6,6 +6,9 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,13 +39,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -59,13 +68,20 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
-private val Bg = Color(0xFF05070D)
-private val RowBg = Color(0xFF11141D)
-private val RowBgFocused = Color(0xFF1C2130)
-private val Accent = Color(0xFFE3B341)
-private val Border = Color(0xFF2A2F3C)
+private val Manrope = FontFamily(
+    Font(R.font.manrope_regular, FontWeight.Normal),
+    Font(R.font.manrope_medium, FontWeight.Medium),
+    Font(R.font.manrope_semibold, FontWeight.SemiBold),
+    Font(R.font.manrope_bold, FontWeight.Bold),
+    Font(R.font.manrope_extrabold, FontWeight.ExtraBold),
+)
+
+private val Accent = Color(0xFF8FB9FF)
+private val OnColor = Color(0xFF63D6A0)
 private val Muted = Color(0xFF8A93A6)
-private val OnColor = Color(0xFF6FCF97)
+private val CardBg = Color(0x0FFFFFFF)
+private val CardFocusedBg = Color(0x1FFFFFFF)
+private val BorderC = Color(0x1AFFFFFF)
 
 private data class AppEntry(
     val packageName: String,
@@ -79,105 +95,98 @@ private fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     val settings by rememberUiSettings()
 
-    // Query installed launcher apps once, off the main thread.
     val apps by produceState<List<AppEntry>?>(initialValue = null) {
         value = withContext(Dispatchers.IO) { loadLauncherApps(context.packageManager) }
     }
 
-    // Build the display order: saved appOrder first, remainder alphabetical.
     val orderedApps = remember(apps, settings.appOrder) {
         val list = apps ?: emptyList()
         val byPkg = list.associateBy { it.packageName }
         val ordered = settings.appOrder.mapNotNull { byPkg[it] }
-        val remainder = list
-            .filter { it.packageName !in settings.appOrder }
-            .sortedBy { it.label.lowercase() }
+        val remainder = list.filter { it.packageName !in settings.appOrder }.sortedBy { it.label.lowercase() }
         ordered + remainder
     }
 
-    LazyColumn(
-        modifier = Modifier
+    Box(
+        Modifier
             .fillMaxSize()
-            .background(Bg)
-            .padding(horizontal = 48.dp, vertical = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF0B0F18), Color(0xFF070A11), Color(0xFF04060B)),
+                ),
+            ),
     ) {
-        item {
-            LabelText("Settings", size = 34.sp, weight = FontWeight.Bold)
-            Spacer(Modifier.height(20.dp))
-        }
-
-        item {
-            ToggleRow(
-                title = "Show clock",
-                subtitle = "Display the clock in the top-right corner",
-                value = settings.showClock,
-            ) { scope.launch { UiPrefs.setShowClock(context, it) } }
-        }
-        item {
-            ToggleRow(
-                title = "Show weather",
-                subtitle = "Display current weather on the dashboard",
-                value = settings.showWeather,
-            ) { scope.launch { UiPrefs.setShowWeather(context, it) } }
-        }
-        item {
-            ToggleRow(
-                title = "Weather animations",
-                subtitle = "Animated weather effects in the background",
-                value = settings.weatherEffects,
-            ) { scope.launch { UiPrefs.setWeatherEffects(context, it) } }
-        }
-
-        item {
-            Spacer(Modifier.height(24.dp))
-            LabelText("Connections", size = 22.sp, weight = FontWeight.SemiBold, color = Accent)
-            Spacer(Modifier.height(10.dp))
-            FocusableRow(onClick = { context.startActivity(Intent(context, SetupActivity::class.java)) }) {
-                Column(modifier = Modifier.weight(1f)) {
-                    LabelText("Media servers", size = 17.sp, weight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(2.dp))
-                    LabelText("Connect Plex and Jellyfin for Continue Watching", size = 12.sp, color = Muted)
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 64.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 48.dp, bottom = 56.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(R.drawable.lumen_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    T("Settings", 32.sp, FontWeight.ExtraBold)
                 }
-                LabelText("›", size = 24.sp, color = Muted)
+                T("LumenTV preferences", 14.sp, FontWeight.Medium, Muted, Modifier.padding(start = 46.dp, top = 2.dp))
+                Spacer(Modifier.height(26.dp))
+                SectionLabel("Display")
             }
-        }
 
-        item {
-            Spacer(Modifier.height(24.dp))
-            LabelText("Apps", size = 22.sp, weight = FontWeight.SemiBold, color = Accent)
-            Spacer(Modifier.height(4.dp))
-            LabelText(
-                "Hide apps or reorder them in the dock",
-                size = 13.sp,
-                color = Muted,
-            )
-            Spacer(Modifier.height(10.dp))
-        }
+            item {
+                ToggleRow("Show clock", "Time in the top-right corner", settings.showClock) {
+                    scope.launch { UiPrefs.setShowClock(context, it) }
+                }
+            }
+            item {
+                ToggleRow("Show weather", "Temperature on the dashboard", settings.showWeather) {
+                    scope.launch { UiPrefs.setShowWeather(context, it) }
+                }
+            }
+            item {
+                ToggleRow("Weather animations", "Animated background effects", settings.weatherEffects) {
+                    scope.launch { UiPrefs.setWeatherEffects(context, it) }
+                }
+            }
 
-        if (apps == null) {
-            item { LabelText("Loading apps…", size = 14.sp, color = Muted) }
-        } else if (orderedApps.isEmpty()) {
-            item { LabelText("No launchable apps found.", size = 14.sp, color = Muted) }
-        } else {
-            items(orderedApps, key = { it.packageName }) { app ->
-                val hidden = app.packageName in settings.hiddenApps
-                AppRow(
-                    app = app,
-                    hidden = hidden,
-                    onToggleHidden = {
-                        scope.launch { UiPrefs.toggleHidden(context, app.packageName) }
-                    },
-                    onMove = { up ->
-                        moveWithSeed(scope, context, orderedApps, app.packageName, up)
-                    },
-                )
+            item {
+                Spacer(Modifier.height(22.dp))
+                SectionLabel("Connections")
+            }
+            item {
+                NavRow("Media servers", "Connect Plex and Jellyfin for Continue Watching") {
+                    context.startActivity(Intent(context, SetupActivity::class.java))
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(22.dp))
+                SectionLabel("Apps")
+                T("Hide apps or reorder them in the dock", 13.sp, FontWeight.Normal, Muted, Modifier.padding(start = 2.dp, top = 2.dp, bottom = 8.dp))
+            }
+
+            when {
+                apps == null -> item { T("Loading apps…", 14.sp, FontWeight.Normal, Muted) }
+                orderedApps.isEmpty() -> item { T("No launchable apps found.", 14.sp, FontWeight.Normal, Muted) }
+                else -> items(orderedApps, key = { it.packageName }) { app ->
+                    val hidden = app.packageName in settings.hiddenApps
+                    AppRow(
+                        app = app,
+                        hidden = hidden,
+                        onToggleHidden = { scope.launch { UiPrefs.toggleHidden(context, app.packageName) } },
+                        onMove = { up -> moveWithSeed(scope, context, orderedApps, app.packageName, up) },
+                    )
+                }
             }
         }
     }
 }
 
-/** Seed appOrder from the current displayed order if empty, then move one slot. */
 private fun moveWithSeed(
     scope: CoroutineScope,
     context: android.content.Context,
@@ -194,187 +203,150 @@ private fun moveWithSeed(
 }
 
 @Composable
-private fun ToggleRow(
-    title: String,
-    subtitle: String,
-    value: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    FocusableRow(onClick = { onChange(!value) }) {
-        Column(modifier = Modifier.weight(1f)) {
-            LabelText(title, size = 17.sp, weight = FontWeight.SemiBold)
-            Spacer(Modifier.height(2.dp))
-            LabelText(subtitle, size = 12.sp, color = Muted)
-        }
-        Spacer(Modifier.width(16.dp))
-        TogglePill(on = value)
-    }
+private fun SectionLabel(text: String) {
+    T(text.uppercase(), 12.sp, FontWeight.Bold, Accent, Modifier.padding(start = 2.dp, bottom = 10.dp))
 }
 
+/** A glassy card row that is focusable and fires onClick on DPAD-center / Enter. */
 @Composable
-private fun AppRow(
-    app: AppEntry,
-    hidden: Boolean,
-    onToggleHidden: () -> Unit,
-    onMove: (up: Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(RowBg, RoundedCornerShape(14.dp))
-            .border(1.dp, Border, RoundedCornerShape(14.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .alpha(if (hidden) 0.4f else 1f),
-            contentAlignment = Alignment.Center,
-        ) {
-            val icon = app.icon
-            if (icon != null) {
-                androidx.compose.foundation.Image(
-                    bitmap = icon,
-                    contentDescription = app.label,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Border, RoundedCornerShape(8.dp)),
-                )
-            }
-        }
-        Spacer(Modifier.width(14.dp))
-        LabelText(
-            app.label,
-            size = 16.sp,
-            weight = FontWeight.Medium,
-            color = if (hidden) Muted else Color.White,
-            modifier = Modifier
-                .weight(1f)
-                .alpha(if (hidden) 0.6f else 1f),
-        )
-        Spacer(Modifier.width(12.dp))
-        SmallButton(label = "↑") { onMove(true) }
-        Spacer(Modifier.width(8.dp))
-        SmallButton(label = "↓") { onMove(false) }
-        Spacer(Modifier.width(12.dp))
-        SmallButton(
-            label = if (hidden) "Show" else "Hide",
-            minWidth = 64.dp,
-            onClick = onToggleHidden,
-        )
-    }
-}
-
-/** A row that is itself focusable and fires onClick on DPAD-center / Enter. */
-@Composable
-private fun FocusableRow(
+private fun CardRow(
     onClick: () -> Unit,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.012f else 1f, spring(dampingRatio = 0.75f, stiffness = 900f), label = "s")
+    val shape = RoundedCornerShape(16.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .scale(scale)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .onKeyEvent { event ->
-                if (event.nativeKeyEvent.action == KeyEvent.ACTION_UP &&
-                    (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                        event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
-                        event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
-                ) {
-                    onClick()
-                    true
-                } else {
-                    false
-                }
+            .onKeyEvent { e ->
+                if (e.nativeKeyEvent.action == KeyEvent.ACTION_UP &&
+                    (e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                        e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
+                        e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                ) { onClick(); true } else false
             }
-            .background(if (focused) RowBgFocused else RowBg, RoundedCornerShape(14.dp))
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Accent else Border,
-                shape = RoundedCornerShape(14.dp),
-            )
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .background(if (focused) CardFocusedBg else CardBg, shape)
+            .border(if (focused) 2.dp else 1.dp, if (focused) Accent else BorderC, shape)
+            .padding(horizontal = 22.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
 }
 
 @Composable
-private fun TogglePill(on: Boolean) {
-    val bg = if (on) OnColor else Color(0xFF3A4150)
+private fun ToggleRow(title: String, subtitle: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    CardRow(onClick = { onChange(!value) }) {
+        Column(Modifier.weight(1f)) {
+            T(title, 17.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            T(subtitle, 13.sp, FontWeight.Normal, Muted)
+        }
+        Spacer(Modifier.width(16.dp))
+        TogglePill(value)
+    }
+}
+
+@Composable
+private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
+    CardRow(onClick = onClick) {
+        Column(Modifier.weight(1f)) {
+            T(title, 17.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            T(subtitle, 13.sp, FontWeight.Normal, Muted)
+        }
+        T("›", 26.sp, FontWeight.Normal, Muted)
+    }
+}
+
+@Composable
+private fun AppRow(app: AppEntry, hidden: Boolean, onToggleHidden: () -> Unit, onMove: (up: Boolean) -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
     Row(
         modifier = Modifier
-            .width(68.dp)
-            .background(bg.copy(alpha = 0.22f), CircleShape)
-            .border(1.dp, bg, CircleShape)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .fillMaxWidth()
+            .background(CardBg, shape)
+            .border(1.dp, BorderC, shape)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (on) Arrangement.End else Arrangement.Start,
     ) {
-        if (on) {
-            LabelText("ON", size = 11.sp, weight = FontWeight.Bold, color = OnColor)
-            Spacer(Modifier.width(6.dp))
-        }
         Box(
-            modifier = Modifier
-                .size(18.dp)
-                .background(bg, CircleShape),
-        )
-        if (!on) {
-            Spacer(Modifier.width(6.dp))
-            LabelText("OFF", size = 11.sp, weight = FontWeight.Bold, color = Muted)
+            Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).alpha(if (hidden) 0.35f else 1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            val icon = app.icon
+            if (icon != null) {
+                Image(bitmap = icon, contentDescription = app.label, modifier = Modifier.fillMaxSize())
+            } else {
+                Box(Modifier.fillMaxSize().background(BorderC, RoundedCornerShape(10.dp)))
+            }
         }
+        Spacer(Modifier.width(16.dp))
+        T(
+            app.label, 16.sp, FontWeight.Medium,
+            if (hidden) Muted else Color.White,
+            Modifier.weight(1f).alpha(if (hidden) 0.7f else 1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        PillButton("↑") { onMove(true) }
+        Spacer(Modifier.width(8.dp))
+        PillButton("↓") { onMove(false) }
+        Spacer(Modifier.width(10.dp))
+        PillButton(if (hidden) "Show" else "Hide", minWidth = 68.dp, onClick = onToggleHidden)
     }
 }
 
 @Composable
-private fun SmallButton(
-    label: String,
-    minWidth: androidx.compose.ui.unit.Dp = 36.dp,
-    onClick: () -> Unit,
-) {
+private fun TogglePill(on: Boolean) {
+    val track = if (on) OnColor else Color(0xFF3A4150)
+    val scale by animateFloatAsState(if (on) 1f else 1f, label = "t")
+    Box(
+        Modifier
+            .scale(scale)
+            .width(62.dp)
+            .height(30.dp)
+            .background(track.copy(alpha = if (on) 0.28f else 0.18f), CircleShape)
+            .border(1.5.dp, track, CircleShape)
+            .padding(4.dp),
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(Modifier.size(22.dp).background(track, CircleShape))
+    }
+}
+
+@Composable
+private fun PillButton(label: String, minWidth: androidx.compose.ui.unit.Dp = 40.dp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.08f else 1f, spring(dampingRatio = 0.6f, stiffness = 1100f), label = "s")
+    val shape = RoundedCornerShape(10.dp)
     Box(
-        modifier = Modifier
+        Modifier
+            .scale(scale)
             .widthIn(min = minWidth)
+            .height(38.dp)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .onKeyEvent { event ->
-                if (event.nativeKeyEvent.action == KeyEvent.ACTION_UP &&
-                    (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                        event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
-                        event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
-                ) {
-                    onClick()
-                    true
-                } else {
-                    false
-                }
+            .onKeyEvent { e ->
+                if (e.nativeKeyEvent.action == KeyEvent.ACTION_UP &&
+                    (e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                        e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
+                        e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                ) { onClick(); true } else false
             }
-            .background(if (focused) Accent else RowBgFocused, RoundedCornerShape(9.dp))
-            .border(1.dp, if (focused) Accent else Border, RoundedCornerShape(9.dp))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .background(if (focused) Accent else Color(0x14FFFFFF), shape)
+            .border(1.dp, if (focused) Accent else BorderC, shape)
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        LabelText(
-            label,
-            size = 14.sp,
-            weight = FontWeight.SemiBold,
-            color = if (focused) Bg else Color.White,
-        )
+        T(label, 14.sp, FontWeight.SemiBold, if (focused) Color(0xFF0A0E16) else Color.White)
     }
 }
 
 @Composable
-private fun LabelText(
+private fun T(
     text: String,
     size: androidx.compose.ui.unit.TextUnit = 16.sp,
     weight: FontWeight = FontWeight.Normal,
@@ -384,7 +356,9 @@ private fun LabelText(
     androidx.compose.foundation.text.BasicText(
         text = text,
         modifier = modifier,
-        style = TextStyle(color = color, fontSize = size, fontWeight = weight),
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        style = TextStyle(color = color, fontSize = size, fontWeight = weight, fontFamily = Manrope),
     )
 }
 
@@ -401,9 +375,7 @@ private fun loadLauncherApps(pm: PackageManager): List<AppEntry> {
             if (pkg == "com.ribin.lumentv") continue
             if (seen.containsKey(pkg)) continue
             val label = ri.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
-            val icon: ImageBitmap? = runCatching {
-                ri.loadIcon(pm)?.toBitmap()?.asImageBitmap()
-            }.getOrNull()
+            val icon: ImageBitmap? = runCatching { ri.loadIcon(pm)?.toBitmap()?.asImageBitmap() }.getOrNull()
             seen[pkg] = AppEntry(packageName = pkg, label = label, icon = icon)
         }
     }

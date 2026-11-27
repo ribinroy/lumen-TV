@@ -30,7 +30,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 @Composable
-fun WeatherBackground(weather: Weather, modifier: Modifier = Modifier) {
+fun WeatherBackground(weather: Weather, isDay: Boolean, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
@@ -38,8 +38,9 @@ fun WeatherBackground(weather: Weather, modifier: Modifier = Modifier) {
         when (weather) {
             Weather.RAIN -> RainLayer(w, h)
             Weather.SNOW -> SnowLayer(w, h)
-            Weather.CLEAR -> ClearLayer(w, h)
-            Weather.CLOUDS -> CloudsLayer(w, h)
+            // clear/clouds: sun by day, moon + stars by night
+            Weather.CLEAR -> if (isDay) ClearLayer(w, h) else MoonLayer(w, h)
+            Weather.CLOUDS -> if (isDay) CloudsLayer(w, h) else MoonLayer(w, h)
         }
     }
 }
@@ -260,6 +261,45 @@ private fun ClearLayer(w: Float, h: Float) {
         drawCircle(Brush.radialGradient(listOf(Color(0x4CFFF2D4), Color(0x12FFE0A0), Color.Transparent), center = sun, radius = 110f * pulse), radius = 110f * pulse, center = sun)
         // dust motes catching the light
         for (m in motes) drawCircle(Color(0xFFFFE6B8).copy(alpha = m.alpha), radius = m.r, center = Offset(m.x, m.y))
+    }
+}
+
+@Composable
+private fun MoonLayer(w: Float, h: Float) {
+    val tr = rememberInfiniteTransition(label = "moon")
+    val tw by tr.animateFloat(0f, 6.2832f, infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart), label = "tw")
+    val stars = remember(w, h) {
+        List(48) {
+            Mote(
+                x = Random.nextFloat() * w,
+                y = Random.nextFloat() * h * 0.82f,
+                r = 0.7f + Random.nextFloat() * 1.6f,
+                speed = 0f,
+                alpha = 0.18f + Random.nextFloat() * 0.6f,
+                phase = Random.nextFloat() * 6.28f,
+            )
+        }
+    }
+    val moon = Offset(w * 0.86f, h * 0.15f)
+    Canvas(Modifier.fillMaxSize()) {
+        // cool night wash from the top
+        drawRect(Brush.verticalGradient(listOf(Color(0x18121A2E), Color.Transparent), startY = 0f, endY = h * 0.6f), size = size)
+        // twinkling stars
+        for (s in stars) {
+            val a = (s.alpha * (0.55f + 0.45f * sin(tw + s.phase).toFloat())).coerceIn(0f, 1f)
+            drawCircle(Color(0xFFDDE6FF).copy(alpha = a * 0.7f), radius = s.r, center = Offset(s.x, s.y))
+        }
+        // soft cool halo
+        drawCircle(Brush.radialGradient(listOf(Color(0x2EBFD0F0), Color(0x0CA9BEE6), Color.Transparent), center = moon, radius = 250f), radius = 250f, center = moon)
+        val r = 60f
+        // moon body (lit from upper-left)
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFEDF1FB), Color(0xFFC7D1E6)), center = Offset(moon.x - r * 0.32f, moon.y - r * 0.32f), radius = r * 1.5f), radius = r, center = moon)
+        // soft terminator shading on the lower-right
+        drawCircle(Brush.radialGradient(listOf(Color.Transparent, Color(0x4A141C30)), center = Offset(moon.x + r * 0.5f, moon.y + r * 0.45f), radius = r * 1.25f), radius = r, center = moon)
+        // faint craters
+        drawCircle(Color(0x22223049), r * 0.17f, Offset(moon.x - r * 0.22f, moon.y - r * 0.08f))
+        drawCircle(Color(0x1E223049), r * 0.12f, Offset(moon.x + r * 0.24f, moon.y + r * 0.2f))
+        drawCircle(Color(0x1A223049), r * 0.1f, Offset(moon.x + r * 0.02f, moon.y + r * 0.34f))
     }
 }
 

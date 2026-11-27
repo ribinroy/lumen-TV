@@ -242,7 +242,7 @@ private fun Dashboard() {
             .graphicsLayer { scaleX = scale; scaleY = scale },
       ) {
         AmbientGlow(ambient, Modifier.fillMaxSize())
-        if (ui.weatherEffects) WeatherBackground(weather.weather, Modifier.fillMaxSize())
+        if (ui.weatherEffects) WeatherBackground(weather.weather, weather.isDay, Modifier.fillMaxSize())
 
         Image(
             painter = painterResource(R.drawable.lumen_logo),
@@ -273,12 +273,16 @@ private fun Dashboard() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Feature(hero, slideDir, Modifier.weight(0.30f).height(150.dp))
-            Spacer(Modifier.width(20.dp))
-            Rail(media, firstPoster, Modifier.weight(0.70f)) { index, item ->
-                slideDir = if (index >= heroIndex) 1 else -1
-                heroIndex = index
-                ambient = item.color
-                heroItem = item
+            if (media.isNotEmpty()) {
+                Spacer(Modifier.width(20.dp))
+                Rail(media, firstPoster, Modifier.weight(0.70f)) { index, item ->
+                    slideDir = if (index >= heroIndex) 1 else -1
+                    heroIndex = index
+                    ambient = item.color
+                    heroItem = item
+                }
+            } else {
+                Spacer(Modifier.weight(0.70f))
             }
         }
 
@@ -349,18 +353,14 @@ private fun Feature(item: MediaItem?, direction: Int, modifier: Modifier = Modif
 private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit) {
     Column(modifier) {
         Txt("Continue watching", Color(0xFFD6DBE4), 13.sp, FontWeight.SemiBold, Modifier.padding(start = 14.dp, bottom = 6.dp))
-        if (items.isEmpty()) {
-            ConnectCard(Modifier.focusRequester(firstFocus))
-        } else {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(start = 24.dp, end = 0.dp, top = 24.dp, bottom = 24.dp),
-            ) {
-                itemsIndexed(items) { i, item ->
-                    PosterCard(item, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier) { focused ->
-                        onFocusItem(i, focused)
-                    }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 0.dp, top = 24.dp, bottom = 24.dp),
+        ) {
+            itemsIndexed(items) { i, item ->
+                PosterCard(item, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier) { focused ->
+                    onFocusItem(i, focused)
                 }
             }
         }
@@ -440,36 +440,6 @@ private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: 
                 Box(Modifier.fillMaxSize().border(1.5.dp, Color.White.copy(0.9f), shape))
             }
         }
-    }
-}
-
-/** Shown in the rail when no server is configured — deep-links to Setup. */
-@Composable
-private fun ConnectCard(modifier: Modifier = Modifier) {
-    val ctx = LocalContext.current
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, spring(dampingRatio = 0.7f, stiffness = 1100f), label = "scale")
-    Column(
-        Modifier
-            .width(100.dp).height(150.dp)
-            .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                runCatching { ctx.startActivity(Intent(ctx, SetupActivity::class.java)) }
-            }
-            .clip(shape)
-            .background(Color.White.copy(0.06f))
-            .border(if (focused) 1.5.dp else 1.dp, Color.White.copy(if (focused) 0.9f else 0.14f), shape)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Txt("＋", Color(0xFF8FB9FF), 30.sp, FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Txt("Connect a server", Color.White, 13.sp, FontWeight.SemiBold)
-        Spacer(Modifier.height(3.dp))
-        Txt("Plex · Jellyfin", Color(0xFF8A94A6), 11.sp, FontWeight.Normal)
     }
 }
 
@@ -663,9 +633,8 @@ private fun greeting(): String {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     return when (h) {
         in 5..11 -> "Good morning"
-        in 12..17 -> "Good afternoon"
-        in 18..22 -> "Good evening"
-        else -> "Good night"
+        in 12..16 -> "Good afternoon"
+        else -> "Good evening"
     }
 }
 

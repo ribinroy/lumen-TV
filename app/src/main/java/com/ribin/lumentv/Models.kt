@@ -11,6 +11,7 @@ enum class Weather { CLEAR, CLOUDS, RAIN, SNOW }
 data class WeatherState(
     val weather: Weather = Weather.CLEAR,
     val tempC: Int? = null,
+    val isDay: Boolean = true,
 )
 
 data class AppInfo(

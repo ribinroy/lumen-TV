@@ -5,9 +5,14 @@ Projectivity launcher. Shows a featured hero, a Continue Watching poster rail fr
 Plex/Jellyfin, and a bottom app dock.
 
 ## Status
-- **Phase:** Design / mock iteration (NOT yet in development)
-- Mock is in `mock/dashboard.html` → rendered to `mock/dashboard.png` via headless Chrome.
-- User reviewing mock; more tweaks pending before dev starts.
+- **Phase:** Built & running on the stick (Compose-for-TV app under `app/`).
+- Dashboard: hero + Continue Watching rail + glass app dock + weather bg + ambient glow, all live on device.
+- Integrated: Plex/Jellyfin clients + in-app Setup, SettingsActivity (toggles + app hide/reorder via UiPrefs), real `loadContinueWatching`, clickable launching, press-and-hold dock edit mode, empty-state "Connect a server" card, Back-as-no-op, system 12/24h clock, WiFi status, poster shimmer.
+- Weather picked: droplets-on-glass rain, softened snow, dim clean sunburst sun. Real weather via Open-Meteo.
+- `mock/dashboard.html` is the original design reference. `DEMO_WEATHER`/`SUN_VARIANT` consts in code for testing.
+- **Default launcher:** LumenTV IS now the default HOME (`cmd package set-home-activity com.ribin.lumentv/.MainActivity`); Projectivy (`com.spocky.projengmenu`) uninstalled. Fallbacks remain: `de.exaring.waipu`, `com.android.tv.settings`.
+- **Not yet:** higher-res app icon; real-remote verification of long-press dock edit mode; Palette color extracted from network posters.
+- Build: `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=~/Library/Android/sdk ./gradlew :app:assembleDebug`; install `adb -s <stick-ip>:5555 install -r -g ...`.
 
 ## Design decisions (locked)
 - **Name:** LumenTV · **package:** `com.ribin.lumentv`
