@@ -14,14 +14,15 @@ unauthenticated — no token ever lives on the device. The repo name is a single
 ## TL;DR
 
 ```bash
-# 1. bump the version (VERSION_CODE must increase every release)
-$EDITOR version.properties            # VERSION_NAME=0.3.0 / VERSION_CODE=3
-
-# 2. commit, tag, push the tag — CI builds, signs and publishes
-git commit -am "Release 0.3.0"
-git tag v0.3.0
-git push && git push origin v0.3.0
+# push your commits, then tag vMAJOR.MINOR.PATCH and push the tag —
+# CI derives the version from the tag, builds, signs and publishes.
+git push
+git tag -a v0.4.2 -m "LumenTV 0.4.2"
+git push origin v0.4.2
 ```
+
+Optional: also set `version.properties` to the same version (e.g. `0.4.2` / `402`) so local
+builds report it — CI doesn't need it.
 
 The release appears at `https://github.com/ribinroy/lumen-TV-releases/releases` with one
 asset, `lumentv-<version>.apk`. Installed LumenTV builds see it within a day (or right
@@ -31,19 +32,27 @@ away via Settings → About → Check for updates).
 
 ## Versioning
 
-The single source of truth is [`version.properties`](version.properties):
+**Releases: the git tag is the source of truth.** CI derives both values from the tag,
+which must be `vMAJOR.MINOR.PATCH` (minor/patch ≤ 99):
 
-```properties
-VERSION_NAME=0.3.0
-VERSION_CODE=3
-```
+| Tag | `VERSION_NAME` | `VERSION_CODE` |
+|---|---|---|
+| `v0.4.2` | `0.4.2` | `402` (MAJOR·10000 + MINOR·100 + PATCH) |
+| `v1.0.0` | `1.0.0` | `10000` |
 
 - `VERSION_NAME` — human version; the updater compares it numerically (`0.10.0 > 0.9.0`).
-- `VERSION_CODE` — integer that **must increase** for every build installed over a previous one.
+- `VERSION_CODE` — must increase for every build installed over a previous one; deriving
+  it from the tag guarantees that. (0.4.1 was published with code 4, before this scheme;
+  every later tag yields a higher code.)
 
-Override precedence (highest first): Gradle property `-PVERSION_NAME=…`, environment
-variable, `version.properties`, built-in fallback. CI sets `VERSION_NAME` from the pushed
-tag (`v0.3.0` → `0.3.0`); keep `VERSION_CODE` bumped in `version.properties` before tagging.
+**Local builds** read [`version.properties`](version.properties) (keep it ≈ the latest tag,
+e.g. `0.4.1` / `401`). Override precedence (highest first): Gradle property
+`-PVERSION_NAME=…`, environment variable, `version.properties`, built-in fallback.
+
+**Local builds are signed with the release key** when `app/keystore/signing.properties`
+exists (debug *and* release), so `adb install -r` upgrades the release build installed on
+the stick in place. Without the keystore, debug builds use the debug key and would need
+an uninstall (wiping settings) to replace a release-signed install.
 
 ---
 

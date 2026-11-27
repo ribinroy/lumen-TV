@@ -70,12 +70,21 @@ jobs:
       - name: Derive version from tag
         id: version
         run: |
-          # refs/tags/v0.2.0 -> 0.2.0
+          # refs/tags/v0.4.2 -> name 0.4.2, code 402 (MAJOR*10000 + MINOR*100 + PATCH).
+          # Deriving the code from the tag means a forgotten version.properties bump can't
+          # ship two releases with the same versionCode (Android + the updater need it to rise).
           TAG="${GITHUB_REF_NAME}"
           VERSION_NAME="${TAG#v}"
+          if ! [[ "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Tag '${TAG}' must look like vMAJOR.MINOR.PATCH (e.g. v0.4.2)"; exit 1
+          fi
+          MAJ=${BASH_REMATCH[1]}; MIN=${BASH_REMATCH[2]}; PAT=${BASH_REMATCH[3]}
+          if (( MIN > 99 || PAT > 99 )); then echo "::error::minor/patch must be <= 99"; exit 1; fi
+          VERSION_CODE=$(( MAJ * 10000 + MIN * 100 + PAT ))
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Building version ${VERSION_NAME}"
+          echo "Building version ${VERSION_NAME} (code ${VERSION_CODE})"
 
       - name: Decode keystore from secret
         env:
@@ -85,8 +94,8 @@ jobs:
 
       - name: Build signed release APK
         env:
-          # VERSION_NAME is read from $GITHUB_ENV (set above). VERSION_CODE keeps
-          # its value from version.properties unless you also export it here.
+          # VERSION_NAME and VERSION_CODE come from $GITHUB_ENV (derived from the tag above)
+          # and override version.properties.
           LUMEN_KEYSTORE: ${{ runner.temp }}/lumen-release.jks
           LUMEN_KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
           LUMEN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
