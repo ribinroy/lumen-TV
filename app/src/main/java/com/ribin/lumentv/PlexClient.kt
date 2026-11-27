@@ -128,10 +128,14 @@ object PlexClient {
         val thumb = obj.optString("thumb")
         val posterUrl = posterUrl(base, thumb)
 
+        // Deep link the Plex Android TV app actually handles (verified on the stick against
+        // Plex 10.30): plex://server://<machineId>/com.plexapp.plugins.library/library/metadata/<id>
+        // opens the exact item in the player; ?viewOffset=<ms> resumes at the saved position.
+        // (The app.plex.tv/desktop web link isn't handled by the app — it just opened Plex home.)
         val key = obj.optString("key")
-        val deepLink = if (machineId != null && key.isNotBlank()) {
-            "https://app.plex.tv/desktop/#!/server/${android.net.Uri.encode(machineId)}/details?key=" +
-                android.net.Uri.encode(key)
+        val deepLink = if (machineId != null && key.startsWith("/library/metadata/")) {
+            val resume = if (viewOffset > 0L) "?viewOffset=$viewOffset" else ""
+            "plex://server://${android.net.Uri.encode(machineId)}/com.plexapp.plugins.library$key$resume"
         } else null
 
         return MediaItem(
