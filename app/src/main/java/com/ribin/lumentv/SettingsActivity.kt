@@ -187,6 +187,8 @@ private fun SettingsScreen() {
                 SectionLabel("About")
             }
             item { UpdateRow() }
+            item { CreditRow() }
+            items(CREDIT_LINKS) { (label, url) -> CreditLinkRow(label, url) }
 
             item {
                 Spacer(Modifier.height(22.dp))
