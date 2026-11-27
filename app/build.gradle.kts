@@ -1,9 +1,47 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+// ---------------------------------------------------------------------------
+// Versioning
+// ---------------------------------------------------------------------------
+// Version is sourced from /version.properties, overridable (in priority order)
+// by a Gradle property (-PVERSION_NAME / ORG_GRADLE_PROJECT_VERSION_NAME) or an
+// environment variable. CI sets VERSION_NAME from the pushed git tag.
+val versionProps = Properties().apply {
+    val f = rootProject.file("version.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun versionValue(key: String, fallback: String): String =
+    (project.findProperty(key) as String?)       // -Pkey=... or ORG_GRADLE_PROJECT_key
+        ?: System.getenv(key)                    // plain env var
+        ?: versionProps.getProperty(key)         // version.properties
+        ?: fallback
+
+val appVersionName: String = versionValue("VERSION_NAME", "0.1.0")
+val appVersionCode: Int = versionValue("VERSION_CODE", "1").toInt()
+
+// ---------------------------------------------------------------------------
+// Release signing (opt-in)
+// ---------------------------------------------------------------------------
+// Only wired up when a keystore path is provided via Gradle property or env var,
+// so a bare `assembleRelease` and every `assembleDebug` keep working without it.
+// Accepted keys (Gradle property first, then env var):
+//   LUMEN_KEYSTORE   - path to the .jks/.keystore file
+//   LUMEN_KS_PASS    - keystore (store) password
+//   LUMEN_KEY_ALIAS  - key alias
+//   LUMEN_KEY_PASS   - key password
+fun signingValue(key: String): String? =
+    (project.findProperty(key) as String?) ?: System.getenv(key)
+
+val releaseKeystorePath: String? = signingValue("LUMEN_KEYSTORE")
+val hasReleaseSigning: Boolean = releaseKeystorePath?.let { file(it).exists() } == true
 
 android {
     namespace = "com.ribin.lumentv"
@@ -13,13 +51,40 @@ android {
         applicationId = "com.ribin.lumentv"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    signingConfigs {
+        // Created only when signing material is present; otherwise release falls
+        // back to debug signing (below) so the APK is still installable.
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = signingValue("LUMEN_KS_PASS")
+                keyAlias = signingValue("LUMEN_KEY_ALIAS")
+                keyPassword = signingValue("LUMEN_KEY_PASS")
+            }
+        }
     }
 
     buildTypes {
         getByName("release") {
+            // Keep minification off for now (reliability first). Can be enabled
+            // later with proguard keep rules — see RELEASING.md / proguard-rules.pro.
             isMinifyEnabled = false
+            isDebuggable = false
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                // No release keystore provided: sign with the debug key so the
+                // APK still installs (handy for local test builds / PR artifacts).
+                signingConfigs.getByName("debug")
+            }
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
         getByName("debug") {
             isMinifyEnabled = false

@@ -153,6 +153,11 @@ private fun SettingsScreen() {
                     scope.launch { UiPrefs.setWeatherEffects(context, it) }
                 }
             }
+            item {
+                ToggleRow("Fahrenheit", "Show temperature in °F instead of °C", settings.tempUnit == "F") {
+                    scope.launch { UiPrefs.setTempUnit(context, if (it) "F" else "C") }
+                }
+            }
 
             item {
                 Spacer(Modifier.height(22.dp))

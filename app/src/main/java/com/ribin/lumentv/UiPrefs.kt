@@ -19,6 +19,7 @@ data class UiSettings(
     val showClock: Boolean = true,
     val showWeather: Boolean = true,
     val weatherEffects: Boolean = true,
+    val tempUnit: String = "C", // "C" or "F"
     val hiddenApps: Set<String> = emptySet(),
     val appOrder: List<String> = emptyList(),
 )
@@ -36,6 +37,7 @@ object UiPrefs {
     private val SHOW_CLOCK = booleanPreferencesKey("show_clock")
     private val SHOW_WEATHER = booleanPreferencesKey("show_weather")
     private val WEATHER_EFFECTS = booleanPreferencesKey("weather_effects")
+    private val TEMP_UNIT = stringPreferencesKey("temp_unit")
     private val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
     private val APP_ORDER = stringPreferencesKey("app_order")
 
@@ -45,6 +47,7 @@ object UiPrefs {
                 showClock = prefs[SHOW_CLOCK] ?: true,
                 showWeather = prefs[SHOW_WEATHER] ?: true,
                 weatherEffects = prefs[WEATHER_EFFECTS] ?: true,
+                tempUnit = prefs[TEMP_UNIT] ?: "C",
                 hiddenApps = prefs[HIDDEN_APPS] ?: emptySet(),
                 appOrder = prefs[APP_ORDER]
                     ?.split("\n")
@@ -65,6 +68,10 @@ object UiPrefs {
 
     suspend fun setWeatherEffects(context: Context, value: Boolean) {
         context.uiPrefsDataStore.edit { it[WEATHER_EFFECTS] = value }
+    }
+
+    suspend fun setTempUnit(context: Context, value: String) {
+        context.uiPrefsDataStore.edit { it[TEMP_UNIT] = value }
     }
 
     suspend fun setHiddenApps(context: Context, hidden: Set<String>) {

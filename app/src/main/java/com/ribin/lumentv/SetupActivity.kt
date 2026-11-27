@@ -69,10 +69,12 @@ private fun SetupScreen(onDone: () -> Unit) {
     var jfUser by remember(cfg) { mutableStateOf(cfg?.jellyfinUser ?: "") }
     var jfPass by remember { mutableStateOf("") }
     var jfStatus by remember { mutableStateOf("") }
+    var jfCode by remember { mutableStateOf("") }
 
     var plexUrl by remember(cfg) { mutableStateOf(cfg?.plexUrl ?: "") }
     var plexToken by remember(cfg) { mutableStateOf(cfg?.plexToken ?: "") }
     var plexStatus by remember { mutableStateOf("") }
+    var plexPinCode by remember { mutableStateOf("") }
 
     Box(
         modifier = Modifier
@@ -98,17 +100,67 @@ private fun SetupScreen(onDone: () -> Unit) {
             LabeledField("Username", jfUser, { jfUser = it })
             LabeledField("Password", jfPass, { jfPass = it }, password = true)
             Spacer(Modifier.height(12.dp))
-            ActionButton("Connect") {
-                jfStatus = "Connecting…"
-                scope.launch {
-                    val result = JellyfinClient.authenticate(jfUrl, jfUser, jfPass)
-                    result.onSuccess { (token, userId) ->
-                        SettingsStore.saveJellyfin(context, jfUrl, jfUser, token, userId)
-                        jfStatus = "Connected ✓"
-                    }.onFailure {
-                        jfStatus = "Connection failed"
+            androidx.compose.foundation.layout.Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ActionButton("Connect") {
+                    jfStatus = "Connecting…"
+                    scope.launch {
+                        val result = JellyfinClient.authenticate(jfUrl, jfUser, jfPass)
+                        result.onSuccess { (token, userId) ->
+                            SettingsStore.saveJellyfin(context, jfUrl, jfUser, token, userId)
+                            jfStatus = "Connected ✓"
+                        }.onFailure {
+                            jfStatus = "Connection failed"
+                        }
                     }
                 }
+                ActionButton("Sign in with Quick Connect", filled = false) {
+                    jfCode = ""
+                    jfStatus = "Starting Quick Connect…"
+                    scope.launch {
+                        // Find a server if the URL field is empty.
+                        var url = jfUrl
+                        if (url.isBlank()) {
+                            jfStatus = "Searching for a server…"
+                            val servers = JellyfinAuth.discoverServers()
+                            if (servers.isEmpty()) {
+                                jfStatus = "No server found — enter the URL and retry"
+                                return@launch
+                            }
+                            url = servers.first()
+                            jfUrl = url
+                            jfStatus = "Using $url"
+                        }
+                        if (!JellyfinAuth.quickConnectEnabled(url)) {
+                            jfStatus = "Enable Quick Connect on your Jellyfin server first"
+                            return@launch
+                        }
+                        JellyfinAuth.initiate(url).onSuccess { quick ->
+                            jfCode = quick.code
+                            jfStatus = "Waiting for approval…"
+                            JellyfinAuth.poll(url, quick.secret).onSuccess { (token, userId, userName) ->
+                                SettingsStore.saveJellyfin(context, url, userName, token, userId)
+                                jfCode = ""
+                                jfStatus = "Connected ✓ ($url)"
+                            }.onFailure {
+                                jfCode = ""
+                                jfStatus = "Approval timed out — try again"
+                            }
+                        }.onFailure {
+                            jfCode = ""
+                            jfStatus = "Couldn't start Quick Connect — try again"
+                        }
+                    }
+                }
+            }
+            if (jfCode.isNotBlank()) {
+                Spacer(Modifier.height(16.dp))
+                Text("In Jellyfin (web/app) → Quick Connect,", size = 14.sp, color = Color(0xFF8A93A6))
+                Spacer(Modifier.height(2.dp))
+                Text("enter this code:", size = 14.sp, color = Color(0xFF8A93A6))
+                Spacer(Modifier.height(8.dp))
+                Text(jfCode, size = 44.sp, weight = FontWeight.Bold, color = Color.White)
             }
             StatusLine(jfStatus)
 
@@ -119,14 +171,63 @@ private fun SetupScreen(onDone: () -> Unit) {
             LabeledField("Server URL", plexUrl, { plexUrl = it }, hint = "http://192.168.0.x:32400")
             LabeledField("Token", plexToken, { plexToken = it }, password = true)
             Spacer(Modifier.height(12.dp))
-            ActionButton("Save") {
-                plexStatus = "Saving…"
-                scope.launch {
-                    SettingsStore.savePlex(context, plexUrl, plexToken)
-                    // Optional quick validation.
-                    val items = PlexClient.onDeck(plexUrl, plexToken)
-                    plexStatus = if (items.isNotEmpty()) "Saved ✓ (${items.size} items)" else "Saved ✓"
+            androidx.compose.foundation.layout.Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ActionButton("Save") {
+                    plexStatus = "Saving…"
+                    scope.launch {
+                        SettingsStore.savePlex(context, plexUrl, plexToken)
+                        // Optional quick validation.
+                        val items = PlexClient.onDeck(plexUrl, plexToken)
+                        plexStatus = if (items.isNotEmpty()) "Saved ✓ (${items.size} items)" else "Saved ✓"
+                    }
                 }
+                ActionButton("Sign in with PIN", filled = false) {
+                    plexPinCode = ""
+                    plexStatus = "Requesting PIN…"
+                    scope.launch {
+                        PlexAuth.requestPin().onSuccess { pin ->
+                            plexPinCode = pin.code
+                            plexStatus = "Waiting for authorization…"
+                            PlexAuth.pollToken(pin.id).onSuccess { token ->
+                                plexToken = token
+                                plexPinCode = ""
+                                if (plexUrl.isNotBlank()) {
+                                    // User typed a server URL — honor it.
+                                    SettingsStore.savePlex(context, plexUrl, token)
+                                    plexStatus = "Connected ✓"
+                                } else {
+                                    plexStatus = "Finding your server…"
+                                    val discovered = PlexAuth.discoverServer(token)
+                                    if (discovered != null) {
+                                        plexUrl = discovered
+                                        SettingsStore.savePlex(context, discovered, token)
+                                        plexStatus = "Connected ✓ ($discovered)"
+                                    } else {
+                                        plexStatus = "Signed in — enter your server URL and Save"
+                                    }
+                                }
+                            }.onFailure {
+                                plexPinCode = ""
+                                plexStatus = "Authorization timed out — try again"
+                            }
+                        }.onFailure {
+                            plexPinCode = ""
+                            plexStatus = "Couldn't request a PIN — try again"
+                        }
+                    }
+                }
+            }
+            if (plexPinCode.isNotBlank()) {
+                Spacer(Modifier.height(16.dp))
+                Text("On a phone/computer go to", size = 14.sp, color = Color(0xFF8A93A6))
+                Spacer(Modifier.height(2.dp))
+                Text("plex.tv/link", size = 18.sp, weight = FontWeight.SemiBold, color = Accent)
+                Spacer(Modifier.height(10.dp))
+                Text("and enter this code:", size = 14.sp, color = Color(0xFF8A93A6))
+                Spacer(Modifier.height(8.dp))
+                Text(plexPinCode, size = 44.sp, weight = FontWeight.Bold, color = Color.White)
             }
             StatusLine(plexStatus)
 

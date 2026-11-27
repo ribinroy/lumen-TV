@@ -10,6 +10,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -33,7 +37,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,8 +51,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +70,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.floor
 import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.StrokeCap
@@ -85,7 +95,12 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.graphics.drawable.BitmapDrawable
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,8 +192,10 @@ private fun Dashboard() {
         val fmt = android.text.format.DateFormat.getTimeFormat(ctx)
         while (true) { clock = fmt.format(Date()); delay(1000) }
     }
+    val ui by rememberUiSettings()
+
     var weather by remember { mutableStateOf(WeatherState()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(ui.tempUnit) {
         if (DEMO_WEATHER) {
             val demo = listOf(
                 WeatherState(Weather.CLEAR, 21),
@@ -186,7 +203,7 @@ private fun Dashboard() {
             var i = 0
             while (true) { weather = demo[i % demo.size]; i++; delay(6000) }
         } else {
-            while (true) { weather = WeatherClient.fetch(); delay(15 * 60 * 1000L) }
+            while (true) { weather = WeatherClient.fetch(ui.tempUnit == "F"); delay(15 * 60 * 1000L) }
         }
     }
     var net by remember { mutableStateOf(NetStatus.CONNECTED) }
@@ -196,9 +213,20 @@ private fun Dashboard() {
     val apps by produceState(initialValue = emptyList<AppInfo>()) {
         value = withContext(Dispatchers.IO) { loadApps(ctx) }
     }
-    val ui by rememberUiSettings()
-    val media by produceState(initialValue = emptyList<MediaItem>()) {
+
+    // Continue Watching: reload on resume (return from an app) and every 5 min (#3).
+    var refreshKey by remember { mutableStateOf(0) }
+    val media by produceState(initialValue = emptyList<MediaItem>(), refreshKey) {
         value = MediaRepository.loadContinueWatching(ctx)
+    }
+    var configured by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshKey) { configured = MediaRepository.isConfigured(ctx) }
+    LaunchedEffect(Unit) { while (true) { delay(5 * 60 * 1000L); refreshKey++ } }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) refreshKey++ }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     val visibleApps = remember(apps, ui.hiddenApps, ui.appOrder) {
         orderApps(apps, ui.appOrder, ui.hiddenApps)
@@ -229,6 +257,9 @@ private fun Dashboard() {
     // As a HOME launcher, Back should never exit; in edit mode it just leaves edit mode.
     BackHandler(enabled = true) { if (editMode) editMode = false }
 
+    // Logo intro plays once per fresh open (survives resume, so not on return-from-app).
+    var showIntro by remember { mutableStateOf(true) }
+
     // Design on a fixed 960x540 dp canvas, then scale it to fit any TV
     // (720p..8K, any density). Keeps proportions identical everywhere.
     BoxWithConstraints(
@@ -253,7 +284,7 @@ private fun Dashboard() {
             if (ui.showClock) append(clock)
             if (ui.showWeather) weather.tempC?.let {
                 if (isNotEmpty()) append(" · ")
-                append("${it}°C")
+                append("${it}°${weather.unit}")
             }
         }
         Row(
@@ -272,15 +303,18 @@ private fun Dashboard() {
             Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(start = 40.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Feature(hero, slideDir, Modifier.weight(0.30f).height(150.dp))
+            Feature(hero, slideDir, configured, Modifier.weight(0.30f).height(150.dp))
             if (media.isNotEmpty()) {
                 Spacer(Modifier.width(20.dp))
-                Rail(media, firstPoster, Modifier.weight(0.70f)) { index, item ->
-                    slideDir = if (index >= heroIndex) 1 else -1
-                    heroIndex = index
-                    ambient = item.color
-                    heroItem = item
-                }
+                Rail(
+                    media, firstPoster, Modifier.weight(0.70f),
+                    onFocusItem = { index, item ->
+                        slideDir = if (index >= heroIndex) 1 else -1
+                        heroIndex = index
+                        heroItem = item
+                    },
+                    onAmbient = { ambient = it },
+                )
             } else {
                 Spacer(Modifier.weight(0.70f))
             }
@@ -306,11 +340,61 @@ private fun Dashboard() {
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
         )
       }
+      if (showIntro) LogoIntro(onDone = { showIntro = false })
+    }
+}
+
+/** Brand intro: logo rises up + fades in with a soft glow (echoes ribinroy.com's GSAP reveal), then dissolves. */
+@Composable
+private fun BoxScope.LogoIntro(onDone: () -> Unit) {
+    // power3.out-style strong ease-out, matching the site's hero reveal
+    val power3Out = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val rise = remember { Animatable(0f) }
+    var fadeOut by remember { mutableStateOf(false) }
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (fadeOut) 0f else 1f,
+        animationSpec = tween(420, easing = LinearEasing),
+        finishedListener = { if (fadeOut) onDone() },
+        label = "introOut",
+    )
+    val tr = rememberInfiniteTransition(label = "introGlow")
+    val pulse by tr.animateFloat(
+        1f, 1.14f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Reverse), label = "glow",
+    )
+    LaunchedEffect(Unit) {
+        rise.animateTo(1f, tween(760, easing = power3Out))
+        delay(360)
+        fadeOut = true
+    }
+    Box(
+        Modifier.matchParentSize().graphicsLayer { alpha = overlayAlpha }.background(Color(0xFF05070D)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val p = rise.value
+        // soft breathing glow behind the mark
+        Box(
+            Modifier.size(240.dp).graphicsLayer {
+                alpha = p * 0.9f; scaleX = pulse; scaleY = pulse
+            }.background(
+                Brush.radialGradient(listOf(Color(0x335C8DE0), Color(0x120A1830), Color.Transparent)),
+                CircleShape,
+            ),
+        )
+        Image(
+            painter = painterResource(R.drawable.lumen_logo),
+            contentDescription = null,
+            modifier = Modifier.size(88.dp).graphicsLayer {
+                alpha = p
+                translationY = (1f - p) * 42.dp.toPx()
+                val s = 0.82f + 0.18f * p
+                scaleX = s; scaleY = s
+            },
+        )
     }
 }
 
 @Composable
-private fun Feature(item: MediaItem?, direction: Int, modifier: Modifier = Modifier) {
+private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modifier: Modifier = Modifier) {
     AnimatedContent(
         targetState = item,
         modifier = modifier,
@@ -343,7 +427,10 @@ private fun Feature(item: MediaItem?, direction: Int, modifier: Modifier = Modif
             } else {
                 Txt(greeting(), Color.White, 40.sp, FontWeight.ExtraBold)
                 Spacer(Modifier.height(10.dp))
-                Txt("Connect Plex or Jellyfin in Settings", Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
+                // configured but nothing came back -> likely offline / server asleep (#9)
+                val hint = if (configured) "Can't reach your library — retrying…"
+                    else "Connect Plex or Jellyfin in Settings"
+                Txt(hint, Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
             }
         }
     }
@@ -351,15 +438,28 @@ private fun Feature(item: MediaItem?, direction: Int, modifier: Modifier = Modif
 
 @Composable
 private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, modifier: Modifier = Modifier, onFocusItem: (Int, MediaItem) -> Unit) {
-    Column(modifier) {
-        Txt("Continue watching", Color(0xFFD6DBE4), 13.sp, FontWeight.SemiBold, Modifier.padding(start = 14.dp, bottom = 6.dp))
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    var focusedIndex by remember { mutableStateOf(0) }
+    BoxWithConstraints(modifier) {
+        // how many WHOLE cards fit — scroll by full pages so a card is never half-cut
+        val cardPx = with(density) { 100.dp.toPx() }
+        val gapPx = with(density) { 16.dp.toPx() }
+        val startPadPx = with(density) { 24.dp.toPx() }
+        val columns = maxOf(1, floor((constraints.maxWidth - startPadPx) / (cardPx + gapPx)).toInt())
+        LaunchedEffect(focusedIndex, columns) {
+            val pageStart = (focusedIndex / columns) * columns
+            runCatching { listState.animateScrollToItem(pageStart) }
+        }
         LazyRow(
+            state = listState,
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(start = 24.dp, end = 0.dp, top = 24.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
         ) {
             itemsIndexed(items) { i, item ->
                 PosterCard(item, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier) { focused ->
+                    focusedIndex = i
                     onFocusItem(i, focused)
                 }
             }
@@ -504,6 +604,8 @@ private fun Dock(
 private fun GlassGroup(content: @Composable () -> Unit) {
     Row(
         Modifier
+            // dock pill smoothly grows/shrinks as apps load or are hidden/shown
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f))
             .background(
                 Brush.verticalGradient(listOf(Color.White.copy(0.17f), Color.White.copy(0.06f), Color.White.copy(0.03f))),
                 RoundedCornerShape(16.dp),
@@ -535,10 +637,17 @@ private fun AppTile(
     val scale by animateFloatAsState(if (focused) 1.2f else 1f, spring(dampingRatio = 0.6f, stiffness = 1000f), label = "scale")
     val elev by animateDpAsState(if (focused) 13.dp else 0.dp, tween(130), label = "elev")
     var downAt by remember { mutableStateOf(0L) }
+    // entrance: fade + scale in when the icon first appears (e.g. apps finish loading)
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 520f)) }
     Box(
         modifier
             .size(44.dp)
-            .scale(scale)
+            .graphicsLayer {
+                alpha = enter.value
+                val s = scale * (0.8f + 0.2f * enter.value)
+                scaleX = s; scaleY = s
+            }
             .onFocusChanged { if (it.isFocused) { focused = true; onFocus() } else focused = false }
             // Handle select + edit keys ourselves: short-press = launch/hide, long-press = enter edit.
             // Consuming the key stops the system settings panel hijacking a long press.

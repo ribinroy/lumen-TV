@@ -2,10 +2,14 @@
 local.properties
 .gradle/
 build/
-*.apk
-*.keystore
-.gradle/
 **/build/
-*.apk
-local.properties
 .idea/
+.kotlin/
+
+# APKs
+*.apk
+
+# Signing material — NEVER commit these
+app/keystore/
+*.jks
+*.keystore

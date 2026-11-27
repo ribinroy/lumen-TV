@@ -12,6 +12,7 @@ data class WeatherState(
     val weather: Weather = Weather.CLEAR,
     val tempC: Int? = null,
     val isDay: Boolean = true,
+    val unit: String = "C",
 )
 
 data class AppInfo(
@@ -33,6 +34,7 @@ data class MediaItem(
     val color: Color,           // dominant color (from server or fallback)
     val source: String,         // "Plex" | "Jellyfin"
     val launchPackage: String?, // package to open when selected
+    val deepLink: String? = null, // optional deep link to resume the exact title
 )
 
 /** Pick a pleasant dominant color from a bitmap for the ambient glow. */

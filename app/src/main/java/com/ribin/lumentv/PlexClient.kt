@@ -32,13 +32,14 @@ object PlexClient {
                 .header("Accept", "application/json")
                 .header("X-Plex-Token", token)
                 .build()
+            val machineId = machineId(base, token)
             http.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("onDeck failed: HTTP ${resp.code}")
                 val container = JSONObject(text).optJSONObject("MediaContainer")
                 val metadata = container?.optJSONArray("Metadata") ?: return@use emptyList()
                 (0 until metadata.length()).mapNotNull { i ->
-                    runCatching { parseItem(base, token, metadata.getJSONObject(i)) }.getOrNull()
+                    runCatching { parseItem(base, token, machineId, metadata.getJSONObject(i)) }.getOrNull()
                 }
             }
         }.getOrElse {
@@ -47,7 +48,18 @@ object PlexClient {
         }
     }
 
-    private fun parseItem(base: String, token: String, obj: JSONObject): MediaItem {
+    /** Server machineIdentifier (for building app.plex.tv deep links). */
+    private fun machineId(base: String, token: String): String? = runCatching {
+        val req = Request.Builder().url("$base/identity")
+            .header("Accept", "application/json").header("X-Plex-Token", token).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            JSONObject(resp.body?.string().orEmpty()).optJSONObject("MediaContainer")
+                ?.optString("machineIdentifier")?.ifBlank { null }
+        }
+    }.getOrNull()
+
+    private fun parseItem(base: String, token: String, machineId: String?, obj: JSONObject): MediaItem {
         val id = obj.optString("ratingKey").ifBlank { obj.optString("key") }
         val title = obj.optString("title")
         val subtitle = obj.optString("grandparentTitle").ifBlank { obj.optString("type") }
@@ -61,6 +73,11 @@ object PlexClient {
         val thumb = obj.optString("thumb")
         val posterUrl = if (thumb.isNotBlank()) "$base$thumb?X-Plex-Token=$token" else null
 
+        val key = obj.optString("key")
+        val deepLink = if (machineId != null && key.isNotBlank()) {
+            "https://app.plex.tv/desktop/#!/server/$machineId/details?key=" + android.net.Uri.encode(key)
+        } else null
+
         return MediaItem(
             id = id,
             title = title,
@@ -72,6 +89,7 @@ object PlexClient {
             color = Color(0xFF3A5A7A),
             source = "Plex",
             launchPackage = "com.plexapp.android",
+            deepLink = deepLink,
         )
     }
 }

@@ -42,6 +42,12 @@ object MediaRepository {
         return merged
     }
 
+    /** True if a Plex or Jellyfin server is configured (used to tell "offline" from "not set up"). */
+    suspend fun isConfigured(context: Context): Boolean {
+        val c = SettingsStore.read(context)
+        return c.jellyfinReady() || c.plexReady()
+    }
+
     fun continueWatching(): List<MediaItem> {
         if (!SHOW_SAMPLE) return emptyList()
         return listOf(
