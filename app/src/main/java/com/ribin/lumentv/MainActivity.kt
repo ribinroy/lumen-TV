@@ -120,7 +120,10 @@ private val DEFAULT_AMBIENT = Color(0xFF2F6FB0)
 private val DESIGN_W = 960.dp
 private val DESIGN_H = 540.dp
 private const val DEMO_WEATHER = false // real weather from Open-Meteo
-private const val WEATHER_EVERY_MS = 15 * 60 * 1000L
+// Open-Meteo's current data updates ~every 15 min; 30 min is a calm buffer
+private const val WEATHER_EVERY_MS = 30 * 60 * 1000L
+private const val WEATHER_RETRY_MIN_MS = 60_000L
+private const val WEATHER_RETRY_MAX_MS = 10 * 60 * 1000L
 
 
 enum class NetStatus { CONNECTED, ATTENTION, DISCONNECTED }
@@ -309,16 +312,22 @@ private fun Dashboard() {
             while (true) { weather = demo[i % demo.size]; i++; delay(6000) }
         }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            // refresh every 15 min while visible; returning to Home only refetches if stale
+            // refresh every 30 min while visible; returning to Home only refetches if stale
+            var retryMs = WEATHER_RETRY_MIN_MS
             while (true) {
                 val age = System.currentTimeMillis() - weatherFetchedAt[0]
                 if (age >= WEATHER_EVERY_MS || weather.unit != unit || weather.tempC == null) {
                     weather = WeatherClient.fetch(ctx, unit == "F")
                     weatherFetchedAt[0] = System.currentTimeMillis()
                 }
-                // offline / failed fetch: retry in a minute rather than 15
-                if (weather.tempC == null) delay(60_000L)
-                else delay((WEATHER_EVERY_MS - (System.currentTimeMillis() - weatherFetchedAt[0])).coerceAtLeast(60_000L))
+                // offline / failed fetch: back off 1 -> 2 -> 4 -> ... capped at 10 min
+                if (weather.tempC == null) {
+                    delay(retryMs)
+                    retryMs = (retryMs * 2).coerceAtMost(WEATHER_RETRY_MAX_MS)
+                } else {
+                    retryMs = WEATHER_RETRY_MIN_MS
+                    delay((WEATHER_EVERY_MS - (System.currentTimeMillis() - weatherFetchedAt[0])).coerceAtLeast(60_000L))
+                }
             }
         }
     }
@@ -616,6 +625,14 @@ private fun BoxScope.LogoIntro(onRisen: () -> Unit, onDone: () -> Unit) {
 
 @Composable
 private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modifier: Modifier = Modifier) {
+    // re-evaluate on each :00 / :30 so the greeting flips without a restart
+    var greet by remember { mutableStateOf(greeting()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            greet = greeting()
+            delay(msUntilNextHalfHour())
+        }
+    }
     AnimatedContent(
         targetState = item,
         modifier = modifier,
@@ -646,7 +663,7 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
                     )
                 }
             } else {
-                Txt(greeting(), Color.White, 40.sp, FontWeight.ExtraBold)
+                Txt(greet, Color.White, 40.sp, FontWeight.ExtraBold)
                 Spacer(Modifier.height(10.dp))
                 // configured but nothing came back -> likely offline / server asleep (#9)
                 val hint = if (configured) "Can't reach your library — retrying…"
@@ -1228,6 +1245,14 @@ private fun greeting(): String {
         in 12..16 -> "Good afternoon"
         else -> "Good evening"
     }
+}
+
+/** Milliseconds until the next local :00 / :30 boundary (+1s so we land just past it). */
+private fun msUntilNextHalfHour(): Long {
+    val now = System.currentTimeMillis()
+    val local = now + java.util.TimeZone.getDefault().getOffset(now)
+    val half = 30 * 60 * 1000L
+    return half - (local % half) + 1_000L
 }
 
 @Composable
