@@ -64,6 +64,7 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.withContext
 
 /** Display-settings screen for LumenTV. Launch via Intent(context, SettingsActivity::class.java). */
@@ -173,11 +174,7 @@ private fun SettingsScreen() {
                 Spacer(Modifier.height(22.dp))
                 SectionLabel("Connections")
             }
-            item {
-                NavRow("Media servers", "Connect Plex and Jellyfin for Continue Watching") {
-                    context.startActivity(Intent(context, SetupActivity::class.java))
-                }
-            }
+            item { MediaServerRows() }
 
             item {
                 Spacer(Modifier.height(22.dp))
@@ -378,6 +375,65 @@ private fun SleepTimeoutRow() {
         }
         Spacer(Modifier.width(16.dp))
         ValuePill(label)
+    }
+}
+
+/** One line per kind: "Plex · via LumenPlay", or the setup hint when nothing is connected. */
+internal fun serversSummary(c: LumenConfig?): String {
+    if (c == null) return "…"
+    val parts = listOfNotNull(
+        if (c.plexReady()) "Plex" + (if (c.plexState() == LocalServer.LINKED) " (via LumenPlay)" else "") else null,
+        if (c.jellyfinReady()) "Jellyfin" + (if (c.jellyfinState() == LocalServer.LINKED) " (via LumenPlay)" else "") else null,
+    )
+    return if (parts.isEmpty()) "Connect Plex and Jellyfin for Continue Watching" else "Connected: " + parts.joinToString(" · ")
+}
+
+/** Media servers (Setup) + the LumenPlay easy link status / re-sync. */
+@Composable
+private fun MediaServerRows() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var config by remember { mutableStateOf<LumenConfig?>(null) }
+    var linkMsg by remember { mutableStateOf<String?>(null) }
+    val linkAvailable = remember { LumenPlayLink.isAvailable(context) }
+    // re-read on every resume (back from Setup)
+    androidx.compose.runtime.LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            config = SettingsStore.read(context)
+        }
+    }
+    // opening Settings refreshes copies that came from LumenPlay and fills missing kinds
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (linkAvailable && LumenPlayLink.sync(context, refreshLinked = true)) config = SettingsStore.read(context)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        NavRow("Media servers", serversSummary(config)) {
+            context.startActivity(Intent(context, SetupActivity::class.java))
+        }
+        if (linkAvailable) {
+            val c = config
+            val linked = c != null && (c.plexState() == LocalServer.LINKED || c.jellyfinState() == LocalServer.LINKED)
+            CardRow(onClick = {
+                scope.launch {
+                    linkMsg = "Checking LumenPlay…"
+                    val changed = LumenPlayLink.sync(context, refreshLinked = true)
+                    config = SettingsStore.read(context)
+                    linkMsg = if (changed) "Imported servers from LumenPlay" else "Up to date"
+                }
+            }) {
+                Column(Modifier.weight(1f)) {
+                    T(if (linked) "Connected via LumenPlay" else "LumenPlay", 17.sp, FontWeight.SemiBold)
+                    Spacer(Modifier.height(3.dp))
+                    T(
+                        linkMsg ?: if (linked) "Servers signed in to LumenPlay are used here too" else "Use the servers signed in to LumenPlay",
+                        13.sp, FontWeight.Normal, Muted,
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                ValuePill(if (linked) "Linked" else "Sync")
+            }
+        }
     }
 }
 

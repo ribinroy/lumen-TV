@@ -82,7 +82,7 @@ object MediaActions {
 
     private fun jf(c: LumenConfig, url: String) = Request.Builder().url(url)
         .header("X-Emby-Token", c.jellyfinToken)
-        .header("X-Emby-Authorization", JELLYFIN_AUTH_HEADER)
+        .header("X-Emby-Authorization", jellyfinAuthHeader(c.jellyfinDeviceId))
 
     private fun seg(s: String) = android.net.Uri.encode(s)
 

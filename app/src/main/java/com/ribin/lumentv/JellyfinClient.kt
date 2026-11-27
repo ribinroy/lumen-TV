@@ -9,9 +9,18 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
-/** Shared Jellyfin identity header + JSON media type (used by client + auth). */
-internal const val JELLYFIN_AUTH_HEADER =
-    "MediaBrowser Client=\"LumenTV\", Device=\"AndroidTV\", DeviceId=\"lumentv\", Version=\"0.1\""
+/**
+ * Jellyfin identity header. Jellyfin binds each access token to a DeviceId, so a token
+ * imported from LumenPlay must be sent with LumenPlay's DeviceId (see LumenPlayLink).
+ */
+internal fun jellyfinAuthHeader(deviceId: String): String {
+    val id = deviceId.replace("\"", "").replace(",", " ").replace("\n", " ").trim()
+        .ifEmpty { DEFAULT_JELLYFIN_DEVICE_ID }
+    return "MediaBrowser Client=\"LumenTV\", Device=\"AndroidTV\", DeviceId=\"$id\", Version=\"0.1\""
+}
+
+/** Shared identity header for LumenTV's own sign-ins (Setup / Quick Connect). */
+internal val JELLYFIN_AUTH_HEADER = jellyfinAuthHeader(DEFAULT_JELLYFIN_DEVICE_ID)
 internal val JELLYFIN_JSON = "application/json; charset=utf-8".toMediaType()
 
 /** Minimal Jellyfin client: authenticate + Continue Watching ("Resume"). */

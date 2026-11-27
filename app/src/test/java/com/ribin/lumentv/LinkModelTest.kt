@@ -1,0 +1,102 @@
+package com.ribin.lumentv
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LinkModelTest {
+    private val playPin = LinkContract.LUMENPLAY_CERT_SHA256.single()
+    private val tvCert = "24d76e9e1e78ae692fc8ea23f00a1ccff66f20cc15c3d713898a17c60940489f"
+
+    private fun trusted(pkgs: List<String>, certs: List<String>) =
+        LinkTrust.isTrusted(pkgs, certs, LinkContract.LUMENPLAY_PACKAGE, LinkContract.LUMENPLAY_CERT_SHA256)
+
+    // --- provider verification ---------------------------------------------------------
+
+    @Test fun lumenPlayWithPinnedCertIsTrusted() {
+        assertTrue(trusted(listOf("com.ribin.lumenplay"), listOf(playPin)))
+        assertTrue(trusted(listOf("com.ribin.lumenplay"), listOf(playPin.uppercase().chunked(2).joinToString(":"))))
+    }
+
+    @Test fun impostorsAreRejected() {
+        assertFalse(trusted(listOf("com.ribin.lumenplay"), listOf(tvCert))) // right name, wrong key
+        assertFalse(trusted(listOf("com.evil"), listOf(playPin)))            // right key, wrong name
+        assertFalse(trusted(listOf("com.ribin.lumenplay"), emptyList()))
+        assertFalse(trusted(listOf("com.ribin.lumenplay"), listOf(playPin, tvCert)))
+        assertFalse(trusted(listOf("com.ribin.lumenplay", "x"), listOf(playPin)))
+        assertFalse(LinkTrust.isTrusted(listOf("a"), listOf("x"), "a", setOf("x")))
+    }
+
+    // --- payload parsing ---------------------------------------------------------------
+
+    private val payload = """
+        {"v":1,"servers":[
+          {"kind":"plex","baseUrl":"http://192.168.0.10:32400/","serverId":"m1","serverName":"Home",
+           "userName":"ribin","userAvatarUrl":"https://plex.tv/a","token":"plex-secret"},
+          {"kind":"jellyfin","baseUrl":"http://nas:8096","serverId":"s1","serverName":"NAS",
+           "userName":"ribin","token":"jf-secret","userId":"u1","deviceId":"lumenplay-1","new":1}
+        ]}
+    """.trimIndent()
+
+    @Test fun decodesBothKinds() {
+        val s = LinkPayload.decode(payload)
+        assertEquals("http://192.168.0.10:32400", s.plex!!.baseUrl)
+        assertEquals("plex-secret", s.plex!!.token)
+        assertEquals("Home", s.plex!!.serverName)
+        assertEquals("u1", s.jellyfin!!.userId)
+        assertEquals("lumenplay-1", s.jellyfin!!.deviceId)
+    }
+
+    @Test fun dropsInvalidEntries() {
+        val s = LinkPayload.decode(
+            """{"servers":[{"kind":"plex","baseUrl":"file:///x","token":"t"},
+               {"kind":"jellyfin","baseUrl":"http://b","token":"t"},
+               {"kind":"plex","baseUrl":"http://ok"}]}""",
+        )
+        assertNull(s.plex)
+        assertNull(s.jellyfin)
+        assertEquals(LinkedServers(), LinkPayload.decode(null))
+        assertEquals(LinkedServers(), LinkPayload.decode("garbage"))
+    }
+
+    @Test fun toStringHidesTokens() {
+        val s = LinkPayload.decode(payload)
+        assertFalse(s.toString().contains("secret"))
+    }
+
+    // --- import planning ---------------------------------------------------------------
+
+    @Test fun fillsOnlyMissingKinds() {
+        val offered = LinkPayload.decode(payload)
+        val plan = planImport(LocalServer.OWN, LocalServer.NONE, offered, refreshLinked = false)
+        assertNull(plan.plex)
+        assertEquals("u1", plan.jellyfin?.userId)
+    }
+
+    @Test fun neverOverwritesOwnSetup() {
+        val offered = LinkPayload.decode(payload)
+        assertTrue(planImport(LocalServer.OWN, LocalServer.OWN, offered, refreshLinked = true).isEmpty)
+    }
+
+    @Test fun refreshUpdatesLinkedCopiesOnlyWhenAsked() {
+        val offered = LinkPayload.decode(payload)
+        assertTrue(planImport(LocalServer.LINKED, LocalServer.LINKED, offered, refreshLinked = false).isEmpty)
+        val plan = planImport(LocalServer.LINKED, LocalServer.OWN, offered, refreshLinked = true)
+        assertEquals("plex-secret", plan.plex?.token)
+        assertNull(plan.jellyfin)
+    }
+
+    @Test fun signedOutInLumenPlayKeepsLocalCopy() {
+        // LumenPlay offers nothing -> nothing to do (the linked copy is kept, not cleared)
+        assertTrue(planImport(LocalServer.LINKED, LocalServer.LINKED, LinkedServers(), refreshLinked = true).isEmpty)
+    }
+
+    @Test fun jellyfinHeaderCarriesDeviceIdSafely() {
+        assertTrue(jellyfinAuthHeader("lumenplay-1").contains("DeviceId=\"lumenplay-1\""))
+        val evil = jellyfinAuthHeader("x\", Token=\"t")
+        assertFalse(evil.contains("Token=\""))
+        assertTrue(jellyfinAuthHeader(" ").contains("DeviceId=\"lumentv\""))
+    }
+}

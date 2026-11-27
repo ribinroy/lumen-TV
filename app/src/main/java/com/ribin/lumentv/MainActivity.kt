@@ -368,6 +368,12 @@ private fun Dashboard() {
         }
     }
     LaunchedEffect(refreshKey) { if (refreshKey > 0) reloadMedia() }
+    // Easy link: servers configured in LumenPlay but missing here are imported once per
+    // start, in the background (IO); the rail reloads only if something was imported.
+    LaunchedEffect(Unit) {
+        delay(1500) // let the first frame / first media load go first
+        if (LumenPlayLink.sync(ctx)) refreshKey++
+    }
     val visibleApps = remember(apps, ui.hiddenApps, ui.appOrder) {
         orderApps(apps, ui.appOrder, ui.hiddenApps)
     }
