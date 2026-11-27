@@ -11,5 +11,7 @@ import coil.ImageLoaderFactory
 class LumenApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient { Http.client }
+        // debug demo mode: generated artwork (release: compiled out)
+        .apply { if (BuildConfig.DEMO_MODE) components { add(com.ribin.lumentv.demo.DemoArt.Factory(this@LumenApp)) } }
         .build()
 }

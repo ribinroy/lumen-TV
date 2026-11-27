@@ -64,6 +64,8 @@ android {
         // Public repo the in-app updater checks for releases (owner/repo). The code repo
         // stays private; CI publishes signed APKs here (see RELEASING.md).
         buildConfigField("String", "UPDATE_REPO", "\"ribinroy/lumen-TV-releases\"")
+        // Debug demo mode (fictional Continue Watching for README screenshots); never in release.
+        buildConfigField("boolean", "DEMO_MODE", "false")
     }
 
     signingConfigs {
@@ -86,6 +88,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
+            buildConfigField("boolean", "DEMO_MODE", "false")
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
@@ -100,6 +103,8 @@ android {
         }
         getByName("debug") {
             isMinifyEnabled = false
+            // `am start -S -n com.ribin.lumentv/.MainActivity --ez demo true` (see demo/DemoMode)
+            buildConfigField("boolean", "DEMO_MODE", "true")
             // Non-debuggable lets ART AOT-compile it (speed-profile + the bundled Compose
             // baseline profiles) instead of JIT-only interpreted debug mode — cold start
             // drops by seconds. Flip back to true temporarily to attach a debugger / run-as.

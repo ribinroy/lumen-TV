@@ -148,6 +148,7 @@ private fun netStatus(ctx: Context): NetStatus {
  * can't be handled.
  */
 private fun launchMedia(ctx: Context, item: MediaItem) {
+    if (com.ribin.lumentv.demo.DemoMode.active) return // made-up titles: nothing to open
     // Plex / Jellyfin cards open in LumenPlay when it's installed, has the server and the
     // user hasn't chosen "Server app" (Settings); otherwise the owning app as before.
     if ((item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN) && LumenPlayLink.isAvailable(ctx)) {
@@ -225,7 +226,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         StartupTrace.mark("onCreate")
+        // debug builds only (README screenshots): fictional Continue Watching, see DemoMode
+        com.ribin.lumentv.demo.DemoMode.startIfRequested(intent)
         setContent { Dashboard() }
+    }
+
+    /** As Home this activity is usually running already: a demo launch rebuilds it in demo mode. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val was = com.ribin.lumentv.demo.DemoMode.active
+        com.ribin.lumentv.demo.DemoMode.startIfRequested(intent)
+        if (!was && com.ribin.lumentv.demo.DemoMode.active) recreate()
     }
 
     /**
@@ -388,6 +399,7 @@ private fun Dashboard() {
     // start, in the background (IO); the rail reloads only if something was imported.
     LaunchedEffect(Unit) {
         delay(1500) // let the first frame / first media load go first
+        if (com.ribin.lumentv.demo.DemoMode.active) return@LaunchedEffect
         if (LumenPlayLink.sync(ctx)) refreshKey++
     }
     val visibleApps = remember(apps, ui.hiddenApps, ui.appOrder) {

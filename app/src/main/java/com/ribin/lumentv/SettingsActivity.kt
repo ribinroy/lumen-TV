@@ -383,6 +383,7 @@ private fun SleepTimeoutRow() {
 /** One line per kind: "Plex · via LumenPlay", or the setup hint when nothing is connected. */
 internal fun serversSummary(c: LumenConfig?): String {
     if (c == null) return "…"
+    if (com.ribin.lumentv.demo.DemoMode.active) return com.ribin.lumentv.demo.DemoMode.SERVERS_SUMMARY
     val parts = listOfNotNull(
         if (c.plexReady()) "Plex" + (if (c.plexState() == LocalServer.LINKED) " (via LumenPlay)" else "") else null,
         if (c.jellyfinReady()) "Jellyfin" + (if (c.jellyfinState() == LocalServer.LINKED) " (via LumenPlay)" else "") else null,
@@ -398,16 +399,17 @@ private fun MediaServerRows() {
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var config by remember { mutableStateOf<LumenConfig?>(null) }
     var linkMsg by remember { mutableStateOf<String?>(null) }
-    val linkAvailable = remember { LumenPlayLink.isAvailable(context) }
+    val demo = com.ribin.lumentv.demo.DemoMode.active // debug demo mode: fake servers, no reads / syncs
+    val linkAvailable = remember { demo || LumenPlayLink.isAvailable(context) }
     // re-read on every resume (back from Setup)
     androidx.compose.runtime.LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            config = SettingsStore.read(context)
+            config = if (demo) com.ribin.lumentv.demo.DemoMode.config else SettingsStore.read(context)
         }
     }
     // opening Settings refreshes copies that came from LumenPlay and fills missing kinds
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        if (linkAvailable && LumenPlayLink.sync(context, refreshLinked = true)) config = SettingsStore.read(context)
+        if (!demo && linkAvailable && LumenPlayLink.sync(context, refreshLinked = true)) config = SettingsStore.read(context)
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         NavRow("Media servers", serversSummary(config)) {
@@ -417,7 +419,7 @@ private fun MediaServerRows() {
             val c = config
             val linked = c != null && (c.plexState() == LocalServer.LINKED || c.jellyfinState() == LocalServer.LINKED)
             CardRow(onClick = {
-                scope.launch {
+                if (!demo) scope.launch {
                     linkMsg = "Checking LumenPlay…"
                     val changed = LumenPlayLink.sync(context, refreshLinked = true)
                     config = SettingsStore.read(context)

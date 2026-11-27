@@ -91,6 +91,7 @@ object MediaRepository {
      * Plex and Watch Next concurrently. Failed sources contribute nothing.
      */
     suspend fun loadContinueWatching(context: Context): List<MediaItem> {
+        if (com.ribin.lumentv.demo.DemoMode.active) return com.ribin.lumentv.demo.DemoMode.items()
         val config = SettingsStore.read(context)
 
         // Fetch everything concurrently. Watch Next needs no server config, so it
@@ -128,6 +129,7 @@ object MediaRepository {
 
     /** True if a Plex or Jellyfin server is configured (used to tell "offline" from "not set up"). */
     suspend fun isConfigured(context: Context): Boolean {
+        if (com.ribin.lumentv.demo.DemoMode.active) return true
         val c = SettingsStore.read(context)
         return c.jellyfinReady() || c.plexReady()
     }
