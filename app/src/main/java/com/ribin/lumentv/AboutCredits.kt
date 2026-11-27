@@ -47,11 +47,8 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
-/** Who built LumenTV (Settings → About). TVs rarely have a browser, so each link has a QR code. */
-internal val CREDIT_LINKS = listOf(
-    "ribinroy.com" to "https://ribinroy.com",
-    "github.com/ribinroy" to "https://github.com/ribinroy",
-)
+/** Who built LumenTV (Settings → About). TVs rarely have a browser, so the site gets a QR code. */
+private const val SITE_URL = "https://ribinroy.com"
 
 private val Muted = Color(0xFF8A93A6)
 private val Accent = Color(0xFF8FB9FF)
@@ -59,33 +56,20 @@ private val CardBg = Color(0x0FFFFFFF)
 private val CardFocusedBg = Color(0x1FFFFFFF)
 private val BorderC = Color(0x1AFFFFFF)
 
-/** "Built by Ribin Roy" with the logo mark. */
+/** One credit row: logo, "Built by Ribin Roy", both links, and a single QR to the site. */
 @Composable
 internal fun CreditRow() {
-    CreditCard(onClick = {}) {
-        Image(painterResource(R.drawable.lumen_logo), contentDescription = null, modifier = Modifier.size(30.dp))
+    val context = LocalContext.current
+    CreditCard(onClick = { browserIntent(context, SITE_URL)?.let { runCatching { context.startActivity(it) } } }) {
+        Image(painterResource(R.drawable.lumen_logo), contentDescription = null, modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Label("Built by Ribin Roy", 17.sp, FontWeight.SemiBold, Color.White)
             Spacer(Modifier.height(3.dp))
-            Label("Design and code. Scan a code below with your phone.", 13.sp, FontWeight.Normal, Muted)
-        }
-    }
-}
-
-/** A link as clean text + a small locally generated QR code; OK opens a browser if one exists. */
-@Composable
-internal fun CreditLinkRow(label: String, url: String) {
-    val context = LocalContext.current
-    val canOpen = remember(url) { browserIntent(context, url) != null }
-    CreditCard(onClick = { browserIntent(context, url)?.let { runCatching { context.startActivity(it) } } }) {
-        Column(Modifier.weight(1f)) {
-            Label(label, 17.sp, FontWeight.SemiBold, Color.White)
-            Spacer(Modifier.height(3.dp))
-            Label(if (canOpen) "Scan the code, or press OK to open" else "Scan the code with your phone", 13.sp, FontWeight.Normal, Muted)
+            Label("ribinroy.com  ·  github.com/ribinroy", 13.sp, FontWeight.Normal, Muted)
         }
         Spacer(Modifier.width(16.dp))
-        QrCode(url, 84.dp)
+        QrCode(SITE_URL, 56.dp)
     }
 }
 

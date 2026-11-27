@@ -184,14 +184,6 @@ private fun SettingsScreen() {
 
             item {
                 Spacer(Modifier.height(22.dp))
-                SectionLabel("About")
-            }
-            item { UpdateRow() }
-            item { CreditRow() }
-            items(CREDIT_LINKS) { (label, url) -> CreditLinkRow(label, url) }
-
-            item {
-                Spacer(Modifier.height(22.dp))
                 SectionLabel("Apps")
                 T("Hide apps or reorder them in the dock", 13.sp, FontWeight.Normal, Muted, Modifier.padding(start = 2.dp, top = 2.dp, bottom = 8.dp))
             }
@@ -209,6 +201,14 @@ private fun SettingsScreen() {
                     )
                 }
             }
+
+            // About stays last, below the (long) Apps list
+            item {
+                Spacer(Modifier.height(22.dp))
+                SectionLabel("About")
+            }
+            item { UpdateRow() }
+            item { CreditRow() }
         }
     }
 }
