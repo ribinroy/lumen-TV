@@ -100,12 +100,16 @@ android {
         }
         getByName("debug") {
             isMinifyEnabled = false
-            // The stick runs this debug-signed build day to day. Non-debuggable lets ART
-            // AOT-compile it (speed-profile + the bundled Compose baseline profiles) instead
-            // of JIT-only interpreted debug mode — cold start drops by seconds. Still signed
-            // with the debug key, so `adb install -r` keeps upgrading in place (no data loss).
-            // Flip back to true temporarily if you need to attach a debugger / run-as.
+            // Non-debuggable lets ART AOT-compile it (speed-profile + the bundled Compose
+            // baseline profiles) instead of JIT-only interpreted debug mode — cold start
+            // drops by seconds. Flip back to true temporarily to attach a debugger / run-as.
             isDebuggable = false
+            // The stick now runs the RELEASE-signed build. Sign local debug builds with the
+            // same release key (when the local keystore is present) so `adb install -r` of a
+            // dev build upgrades it in place — a debug-key build would force an uninstall and
+            // wipe the user's Plex sign-in. CI's debug job has no keystore, so it keeps the
+            // debug key (those artifacts aren't installed over the stick).
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 
