@@ -23,6 +23,12 @@ data class LumenConfig(
     val jellyfinSource: String = "",
     val plexServerName: String = "",
     val jellyfinServerName: String = "",
+    /** The user removed this server in LumenTV: the LumenPlay easy link must not re-import it. */
+    val plexRemoved: Boolean = false,
+    val jellyfinRemoved: Boolean = false,
+    /** Signed in but switched off: kept, yet left out of Continue Watching. */
+    val plexPaused: Boolean = false,
+    val jellyfinPaused: Boolean = false,
 ) {
     override fun toString() =
         "LumenConfig(jellyfinUrl=$jellyfinUrl, jellyfinUser=$jellyfinUser, plexUrl=$plexUrl, " +
@@ -50,6 +56,10 @@ fun LumenConfig.jellyfinReady(): Boolean =
 fun LumenConfig.plexReady(): Boolean =
     plexUrl.isNotBlank() && plexToken.isNotBlank()
 
+/** Configured AND switched on: Continue Watching reads from it. */
+fun LumenConfig.plexActive(): Boolean = plexReady() && !plexPaused
+fun LumenConfig.jellyfinActive(): Boolean = jellyfinReady() && !jellyfinPaused
+
 /** DataStore-backed settings store for backend credentials. */
 object SettingsStore {
     private val Context.dataStore by preferencesDataStore(name = "lumen_settings")
@@ -65,6 +75,10 @@ object SettingsStore {
     private val JELLYFIN_SOURCE = stringPreferencesKey("jellyfin_source")
     private val PLEX_SERVER_NAME = stringPreferencesKey("plex_server_name")
     private val JELLYFIN_SERVER_NAME = stringPreferencesKey("jellyfin_server_name")
+    private val PLEX_REMOVED = androidx.datastore.preferences.core.booleanPreferencesKey("plex_removed")
+    private val JELLYFIN_REMOVED = androidx.datastore.preferences.core.booleanPreferencesKey("jellyfin_removed")
+    private val PLEX_PAUSED = androidx.datastore.preferences.core.booleanPreferencesKey("plex_paused")
+    private val JELLYFIN_PAUSED = androidx.datastore.preferences.core.booleanPreferencesKey("jellyfin_paused")
 
     suspend fun read(context: Context): LumenConfig {
         val prefs = context.dataStore.data.first()
@@ -83,6 +97,10 @@ object SettingsStore {
                 jellyfinSource = prefs[JELLYFIN_SOURCE].orEmpty(),
                 plexServerName = prefs[PLEX_SERVER_NAME].orEmpty(),
                 jellyfinServerName = prefs[JELLYFIN_SERVER_NAME].orEmpty(),
+                plexRemoved = prefs[PLEX_REMOVED] ?: false,
+                jellyfinRemoved = prefs[JELLYFIN_REMOVED] ?: false,
+                plexPaused = prefs[PLEX_PAUSED] ?: false,
+                jellyfinPaused = prefs[JELLYFIN_PAUSED] ?: false,
             )
         }
         // One-time migration: tokens saved by older builds are plaintext — re-save them
@@ -120,7 +138,35 @@ object SettingsStore {
             prefs[JELLYFIN_DEVICE_ID] = deviceId
             prefs[JELLYFIN_SOURCE] = source
             prefs[JELLYFIN_SERVER_NAME] = serverName
+            prefs[JELLYFIN_REMOVED] = false
         }
+    }
+
+    /** Forget the Jellyfin server (and keep LumenPlay's easy link from bringing it back). */
+    suspend fun removeJellyfin(context: Context) {
+        context.dataStore.edit { prefs ->
+            listOf(JELLYFIN_URL, JELLYFIN_USER, JELLYFIN_TOKEN, JELLYFIN_USER_ID, JELLYFIN_DEVICE_ID, JELLYFIN_SOURCE, JELLYFIN_SERVER_NAME)
+                .forEach { prefs.remove(it) }
+            prefs[JELLYFIN_REMOVED] = true
+        }
+    }
+
+    /** Forget the Plex server (and keep LumenPlay's easy link from bringing it back). */
+    suspend fun removePlex(context: Context) {
+        context.dataStore.edit { prefs ->
+            listOf(PLEX_URL, PLEX_TOKEN, PLEX_SOURCE, PLEX_SERVER_NAME).forEach { prefs.remove(it) }
+            prefs[PLEX_REMOVED] = true
+        }
+    }
+
+    /** Switch a configured server off (kept, not used) or back on. */
+    suspend fun setPaused(context: Context, plex: Boolean, paused: Boolean) {
+        context.dataStore.edit { it[if (plex) PLEX_PAUSED else JELLYFIN_PAUSED] = paused }
+    }
+
+    /** An explicit "Sync with LumenPlay" undoes earlier removals. */
+    suspend fun clearRemoved(context: Context) {
+        context.dataStore.edit { prefs -> prefs.remove(PLEX_REMOVED); prefs.remove(JELLYFIN_REMOVED) }
     }
 
     suspend fun savePlex(
@@ -136,6 +182,7 @@ object SettingsStore {
             prefs[PLEX_TOKEN] = enc
             prefs[PLEX_SOURCE] = source
             prefs[PLEX_SERVER_NAME] = serverName
+            prefs[PLEX_REMOVED] = false
         }
     }
 }

@@ -45,13 +45,14 @@ object LumenPlayLink {
             val plan = planImport(plexNow, jfNow, offered, refreshLinked)
             if (plan.isEmpty) return@withLock false
             var changed = false
-            plan.plex?.let { p ->
+            // a server the user removed in LumenTV stays removed (until an explicit Sync)
+            plan.plex?.takeUnless { now.plexRemoved }?.let { p ->
                 if (now.plexState() != LocalServer.LINKED || p.baseUrl != now.plexUrl || p.token != now.plexToken || p.serverName != now.plexServerName) {
                     SettingsStore.savePlex(app, p.baseUrl, p.token, LinkContract.SOURCE_LUMENPLAY, p.serverName)
                     changed = true
                 }
             }
-            plan.jellyfin?.let { j ->
+            plan.jellyfin?.takeUnless { now.jellyfinRemoved }?.let { j ->
                 val device = j.deviceId ?: DEFAULT_JELLYFIN_DEVICE_ID
                 if (now.jellyfinState() != LocalServer.LINKED || j.baseUrl != now.jellyfinUrl || j.token != now.jellyfinToken ||
                     j.userId != now.jellyfinUserId || device != now.jellyfinDeviceId || j.serverName != now.jellyfinServerName
