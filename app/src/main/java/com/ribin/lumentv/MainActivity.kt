@@ -1056,9 +1056,6 @@ private fun SourceBadge(pkg: String, modifier: Modifier = Modifier, size: androi
     Box(
         modifier
             .size(size)
-            .shadow(3.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .background(Color.Black.copy(alpha = 0.45f), shape)
-            .border(0.5.dp, Color.White.copy(alpha = 0.18f), shape)
             .clip(shape),
     ) {
         Image(bmp, contentDescription = null, modifier = Modifier.fillMaxSize())
@@ -1227,7 +1224,6 @@ private fun NavIcon(
         Box(
             Modifier.size(size)
                 .graphicsLayer { alpha = if (magnify > 1f) 1f else 0.78f }
-                .shadow(if (focused) 10.dp else 3.dp, iconShape, clip = false, spotColor = Color.Black, ambientColor = Color.Black)
                 .clip(iconShape)
                 .then(if (editMode && focused) Modifier.border(1.5.dp, Color(0xFF8FB9FF), iconShape) else Modifier),
         ) { icon() }
