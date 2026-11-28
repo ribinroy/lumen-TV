@@ -9,7 +9,7 @@ Plex/Jellyfin, and a bottom app dock.
 - Dashboard: hero + Continue Watching rail + glass app dock + weather bg + ambient glow, all live on device.
 - Integrated: Plex/Jellyfin clients + in-app Setup, SettingsActivity (toggles + app hide/reorder via UiPrefs), real `loadContinueWatching`, clickable launching, press-and-hold dock edit mode, empty-state "Connect a server" card, Back-as-no-op, system 12/24h clock, WiFi status, poster shimmer.
 - Weather picked: droplets-on-glass rain, softened snow, dim clean sunburst sun. Real weather via Open-Meteo.
-- `mock/dashboard.html` is the original design reference. `DEMO_WEATHER`/`SUN_VARIANT` consts in code for testing.
+- `DEMO_WEATHER`/`SUN_VARIANT` consts in code for testing.
 - **Default launcher:** LumenTV IS now the default HOME (`cmd package set-home-activity com.ribin.lumentv/.MainActivity`); Projectivy (`com.spocky.projengmenu`) uninstalled. Fallbacks remain: `de.exaring.waipu`, `com.android.tv.settings`.
 - **Not yet:** higher-res app icon; real-remote verification of long-press dock edit mode; Palette color extracted from network posters.
 - Debug buildType is **non-debuggable** (faster cold start via AOT/profiles; same debug key, so `install -r` still upgrades in place). Flip `isDebuggable` back temporarily to attach a debugger. Startup markers: `adb logcat -s LumenStartup`.

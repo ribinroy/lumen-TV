@@ -61,7 +61,7 @@ Requires Android TV 9+.
 JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=~/Library/Android/sdk ./gradlew :app:assembleDebug
 ```
 
-Kotlin · Jetpack Compose for TV · OkHttp · Coil. `mock/` holds the original HTML design mock.
+Kotlin · Jetpack Compose for TV · OkHttp · Coil.
 
 ## Credits
 
