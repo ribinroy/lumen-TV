@@ -2,8 +2,7 @@ name: Release
 
 # Two jobs:
 #   * release        — on a pushed "v*" tag: builds a SIGNED release APK and publishes it
-#                      as a GitHub Release in THIS public repo (the in-app updater reads it);
-#                      during the transition also in the old ribinroy/lumen-TV-releases.
+#                      as a GitHub Release in THIS public repo (the in-app updater reads it).
 #   * debug-artifact — on every push to main: builds a debug APK and uploads it as a
 #                      workflow artifact (convenience, no release created).
 #
@@ -16,14 +15,10 @@ on:
     branches:
       - main
 
-# Least privilege: nothing here writes to this repo. Publishing to the releases repo
-# uses the RELEASES_TOKEN secret (fine-grained PAT scoped to that repo only). Releases now
-# live in this (public) repo; the old repo only gets copies during the transition.
+# Least privilege: read-only by default; only the release job may write (to create the
+# Release in this public repo with GITHUB_TOKEN).
 permissions:
   contents: read
-
-env:
-  RELEASES_REPO: ribinroy/lumen-TV-releases
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -111,22 +106,6 @@ jobs:
       - name: Publish the release in this repo
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: LumenTV ${{ steps.version.outputs.version_name }}
-          files: lumentv-${{ steps.version.outputs.version_name }}.apk
-          fail_on_unmatched_files: true
-
-      # Transition: installs up to 0.6.2 check ribinroy/lumen-TV-releases for updates, so the
-      # release that moves the updater here is published there too. Skipped once the
-      # RELEASES_TOKEN secret is removed (then the old repo can be archived).
-      - name: Also publish to the old releases repo (transition)
-        env:
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        if: env.RELEASES_TOKEN != ''
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          repository: ${{ env.RELEASES_REPO }}
-          token: ${{ secrets.RELEASES_TOKEN }}
           tag_name: ${{ github.ref_name }}
           name: LumenTV ${{ steps.version.outputs.version_name }}
           files: lumentv-${{ steps.version.outputs.version_name }}.apk

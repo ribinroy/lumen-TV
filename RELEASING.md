@@ -4,8 +4,7 @@ How to build a signed APK of LumenTV and publish it as a GitHub Release that the
 in-app updater can find.
 
 **Repo:** code and releases live in one **public** repo, `ribinroy/lumen-TV`: CI publishes each
-signed APK as a GitHub Release here. (Until installs ≤ 0.6.2 have updated, CI also copies each
-release to the old `ribinroy/lumen-TV-releases`, which those versions still read.)
+signed APK as a GitHub Release here.
 The app's updater reads `https://api.github.com/repos/ribinroy/lumen-TV/releases/latest`
 unauthenticated — no token ever lives on the device. The repo name is a single constant:
 `UPDATE_REPO` in [`app/build.gradle.kts`](app/build.gradle.kts).
@@ -111,7 +110,6 @@ Settings → Secrets and variables → Actions → New repository secret:
 | `KEYSTORE_PASSWORD` | the keystore (store) password from `signing.properties`      |
 | `KEY_ALIAS`         | the key alias from `signing.properties`                      |
 | `KEY_PASSWORD`      | the key password from `signing.properties`                   |
-| `RELEASES_TOKEN`    | *transition only, optional*: fine-grained token with Contents read/write on `lumen-TV-releases` |
 
 With the `gh` CLI, reading values from the local file so they never hit your shell history:
 
@@ -124,12 +122,11 @@ gh secret set KEY_PASSWORD     < <(grep '^LUMEN_KEY_PASS=' app/keystore/signing.
 
 The release job fails early with a clear error if a signing secret is missing.
 
-### Retiring the old releases repo
+### Older installs (≤ 0.6.2)
 
-Builds up to 0.6.2 look for updates in `ribinroy/lumen-TV-releases`; 0.6.3 and later look
-here. While `RELEASES_TOKEN` is set, CI publishes every release to both, so old installs
-update into a build that reads this repo. Once your devices run 0.6.3+, delete
-`RELEASES_TOKEN` and archive `lumen-TV-releases`.
+Those builds looked for updates in `ribinroy/lumen-TV-releases`, which no longer exists, so
+they won't see new versions in-app. Install 0.6.3+ once by hand (Downloader / adb); from then
+on the updater reads this repo.
 
 ---
 
@@ -142,8 +139,7 @@ On a pushed `v*` tag:
 2. decodes the keystore, sets the version from the tag,
 3. `./gradlew :app:assembleRelease` (R8 minify + resource shrinking),
 4. renames the APK to `lumentv-<version>.apk` and creates the Release `v<version>` in this
-   repo with the workflow's `GITHUB_TOKEN` (`contents: write`), plus in
-   `lumen-TV-releases` if `RELEASES_TOKEN` is set.
+   repo with the workflow's `GITHUB_TOKEN` (`contents: write`).
 
 Every push to `main` also builds a debug APK as a workflow artifact (`lumentv-debug-apk`).
 
