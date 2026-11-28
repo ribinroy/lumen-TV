@@ -48,12 +48,14 @@ object DemoMode {
     private class Entry(
         val slug: String, val title: String, val year: Int, val kind: String, val subtitle: String,
         val progress: Float, val plex: Boolean, val episode: Boolean = false, val se: String = "", val color: Long,
+        /** Shown as recently added (leads Home with a New tag, no progress). */
+        val new: Boolean = false,
     )
 
     // the same invented titles as LumenPlay's demo library
     private val ENTRIES = listOf(
-        Entry("glass-orchard", "The Glass Orchard", 2024, "poster", "movie", 0.46f, true, color = 0xFF13505B),
-        Entry("northern-static", "Northern Static", 2022, "backdrop", "Undertow · S2E4", 0.31f, true, episode = true, se = "2-4", color = 0xFF3B1E54),
+        Entry("glass-orchard", "The Glass Orchard", 2024, "poster", "movie", 0f, true, color = 0xFF13505B, new = true),
+        Entry("northern-static", "Northern Static", 2022, "backdrop", "Undertow · S2E4", 0f, true, episode = true, se = "2-4", color = 0xFF3B1E54, new = true),
         Entry("paper-lanterns", "Paper Lanterns", 2022, "backdrop", "movie", 0.22f, false, color = 0xFF5C3A12),
         Entry("harbor-line", "The Harbor Line", 2021, "backdrop", "Second Tide · S3E2", 0.62f, true, episode = true, se = "3-2", color = 0xFF0E3B5C),
         Entry("midnight-atlas", "Midnight Atlas", 2023, "poster", "movie", 0.71f, false, color = 0xFF2B0F4C),
@@ -78,6 +80,7 @@ object DemoMode {
             isEpisode = e.episode,
             origin = if (e.plex) Origin.PLEX else Origin.JELLYFIN,
             serverId = if (e.plex) "demo-plex" else "demo-jellyfin",
+            isNew = e.new,
         )
     }
 

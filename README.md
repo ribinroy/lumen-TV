@@ -1,27 +1,22 @@
 # LumenTV
 
-**A premium, Apple-TV-style home screen for Android TV.** A dark-glass, cinematic launcher built
-for the waipu.tv stick: your Plex and Jellyfin Continue Watching up front, your apps in a glass dock,
-and live weather in the background.
+**A calm, cinematic home screen for Android TV.** Everything you're watching on Plex, Jellyfin
+and Emby in one masonry, what's new on your servers up front, the weather at a glance, and your
+apps in a quiet dock that wakes up when you reach for it.
 
-![Home](docs/screenshots/home.jpg)
+![LumenTV demo](docs/demo/lumentv-demo.webp)
+
+<sub>27-second tour, shown in demo mode (made-up titles and artwork). With music: [lumentv-demo.mp4](docs/demo/lumentv-demo.mp4).</sub>
 
 ## Highlights
 
-- **Continue Watching** from Plex and Jellyfin in one carousel — landscape cards, focus zoom, ambient colour from the focused poster, and a calm navigation chime.
-- **Open in LumenPlay**: cards resume the exact title in [LumenPlay](https://github.com/ribinroy/lumen-play-releases)
-  (or the Plex / Jellyfin app, if you prefer).
-- **Easy link**: servers you signed in to in LumenPlay are picked up automatically — no second setup.
-- **Glass app dock** with hide / reorder, and Settings built into the dock.
-- **Clock, greeting and live weather** (Open-Meteo) with animated rain, snow and sun.
-- **Sleep timer** that powers off the device and TV after idle time.
-- In-app **updater** (Settings → About).
-
-## Screenshots
-
-| | |
-|---|---|
-| ![Settings](docs/screenshots/settings-link.jpg) Connected via LumenPlay · open titles in LumenPlay | ![About](docs/screenshots/about.jpg) About — updates and credits |
+- **One masonry for everything you're watching**: Continue Watching from Plex and Jellyfin (and Emby via LumenPlay), the same title on several servers shown once. The first title spans two columns; focus zooms, and the room glows in the artwork's colour.
+- **New on your servers**: titles added in the last two weeks lead Home with a *New* tag.
+- **LumenPlay inside**: with [LumenPlay](https://github.com/ribinroy/lumenPlay) installed, Home shows LumenPlay's own lists and its resume points, titles open straight in it, and servers signed in there are picked up here. No LumenPlay yet? *Settings → Media → Get LumenPlay* installs it.
+- **Weather at a glance**: now, feels-like and the next 24 hours across the top, with gentle animated rain, snow, sun or stars behind.
+- **A quiet dock**: your apps in a greyscale side bar that magnifies, macOS-Dock style, when you move into it. Hide and reorder in Settings.
+- **Made for the remote**: two-pane Settings, Plex PIN and Jellyfin Quick Connect sign-in, switch a server off or remove it, screensaver and sleep timers.
+- **Light on the device**: background animation pauses while you navigate, and the screen redraws only what changes. In-app **updater** under *Settings → About*.
 
 ## Install
 
