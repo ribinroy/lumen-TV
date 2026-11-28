@@ -101,24 +101,9 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=~/Library/Android/sdk
 
 ## GitHub setup (once)
 
-### 1. Create the public releases repo
+### Secrets in `ribinroy/lumen-TV`
 
-Create an empty **public** repo `ribinroy/lumen-TV-releases` (a README is fine). It only
-ever holds Releases.
-
-### 2. Create a fine-grained token for publishing
-
-GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** →
-Generate new token:
-
-- **Resource owner:** ribinroy
-- **Repository access:** *Only select repositories* → `lumen-TV-releases`
-- **Permissions → Repository permissions → Contents:** *Read and write* (nothing else)
-- Expiration: your choice (put a reminder to rotate it)
-
-### 3. Add the secrets to the private code repo
-
-`ribinroy/lumen-TV` → Settings → Secrets and variables → Actions → New repository secret:
+Settings → Secrets and variables → Actions → New repository secret:
 
 | Secret              | What it is                                                   |
 | ------------------- | ------------------------------------------------------------ |
@@ -126,7 +111,7 @@ Generate new token:
 | `KEYSTORE_PASSWORD` | the keystore (store) password from `signing.properties`      |
 | `KEY_ALIAS`         | the key alias from `signing.properties`                      |
 | `KEY_PASSWORD`      | the key password from `signing.properties`                   |
-| `RELEASES_TOKEN`    | the fine-grained token from step 2                           |
+| `RELEASES_TOKEN`    | *transition only, optional*: fine-grained token with Contents read/write on `lumen-TV-releases` |
 
 With the `gh` CLI, reading values from the local file so they never hit your shell history:
 
@@ -135,10 +120,16 @@ gh secret set KEYSTORE_BASE64 < <(base64 -i app/keystore/lumen-release.jks)
 gh secret set KEYSTORE_PASSWORD < <(grep '^LUMEN_KS_PASS=' app/keystore/signing.properties | cut -d= -f2-)
 gh secret set KEY_ALIAS        < <(grep '^LUMEN_KEY_ALIAS=' app/keystore/signing.properties | cut -d= -f2-)
 gh secret set KEY_PASSWORD     < <(grep '^LUMEN_KEY_PASS=' app/keystore/signing.properties | cut -d= -f2-)
-gh secret set RELEASES_TOKEN   # paste the token when prompted
 ```
 
-The release job fails early with a clear error if any of these secrets is missing.
+The release job fails early with a clear error if a signing secret is missing.
+
+### Retiring the old releases repo
+
+Builds up to 0.6.2 look for updates in `ribinroy/lumen-TV-releases`; 0.6.3 and later look
+here. While `RELEASES_TOKEN` is set, CI publishes every release to both, so old installs
+update into a build that reads this repo. Once your devices run 0.6.3+, delete
+`RELEASES_TOKEN` and archive `lumen-TV-releases`.
 
 ---
 
@@ -146,16 +137,18 @@ The release job fails early with a clear error if any of these secrets is missin
 
 On a pushed `v*` tag:
 
-1. checks the secrets exist, checks out, sets up JDK 17 + Android SDK (all actions pinned
-   to commit SHAs),
+1. checks the signing secrets exist, checks out, sets up JDK 17 + Android SDK (all actions
+   pinned to commit SHAs),
 2. decodes the keystore, sets the version from the tag,
 3. `./gradlew :app:assembleRelease` (R8 minify + resource shrinking),
-4. renames the APK to `lumentv-<version>.apk` and creates the Release `v<version>` in
-   `ribinroy/lumen-TV-releases` using `RELEASES_TOKEN`.
+4. renames the APK to `lumentv-<version>.apk` and creates the Release `v<version>` in this
+   repo with the workflow's `GITHUB_TOKEN` (`contents: write`), plus in
+   `lumen-TV-releases` if `RELEASES_TOKEN` is set.
 
-The workflow's own `GITHUB_TOKEN` is read-only (`permissions: contents: read`); nothing is
-written to the private repo. Every push to `main` also builds a debug APK as a workflow
-artifact (`lumentv-debug-apk`).
+Every push to `main` also builds a debug APK as a workflow artifact (`lumentv-debug-apk`).
+
+**Tip:** pushing more than three tags in one `git push` starts no tag builds (GitHub skips
+the events), which is handy when re-pushing old tags after a history rewrite.
 
 **Updater contract:** the app takes the *first* `*.apk` asset of the latest non-draft,
 non-prerelease release and compares the tag (`v0.3.0`) with its own version. Keep exactly

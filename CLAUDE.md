@@ -13,7 +13,7 @@ Plex/Jellyfin, and a bottom app dock.
 - **Default launcher:** LumenTV IS now the default HOME (`cmd package set-home-activity com.ribin.lumentv/.MainActivity`); Projectivy (`com.spocky.projengmenu`) uninstalled. Fallbacks remain: `de.exaring.waipu`, `com.android.tv.settings`.
 - **Not yet:** higher-res app icon; real-remote verification of long-press dock edit mode; Palette color extracted from network posters.
 - Debug buildType is **non-debuggable** (faster cold start via AOT/profiles; same debug key, so `install -r` still upgrades in place). Flip `isDebuggable` back temporarily to attach a debugger. Startup markers: `adb logcat -s LumenStartup`.
-- Release: R8 minify + shrinkResources (~3 MB). Signing from env (CI) or untracked `app/keystore/signing.properties`. CI publishes `lumentv-<ver>.apk` to the public repo `ribinroy/lumen-TV-releases`; the in-app updater (Settings → About) reads that repo. A debug-signed stick can't take release-signed updates in place.
+- Release: R8 minify + shrinkResources (~3 MB). Signing from env (CI) or untracked `app/keystore/signing.properties`. CI publishes `lumentv-<ver>.apk` as a Release in this public repo `ribinroy/lumen-TV` (and, during the transition, `lumen-TV-releases`, which builds ≤0.6.2 read); the in-app updater (Settings → About) reads `lumen-TV`. A debug-signed stick can't take release-signed updates in place.
 - Build: `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=~/Library/Android/sdk ./gradlew :app:assembleDebug`; install `adb -s <stick-ip>:5555 install -r -g ...`.
 
 ## Design decisions (locked)
