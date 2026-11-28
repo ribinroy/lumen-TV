@@ -131,7 +131,8 @@ internal fun WeatherBand(
                     state = list,
                     userScrollEnabled = false,
                     horizontalArrangement = Arrangement.spacedBy(HOUR_GAP),
-                    contentPadding = PaddingValues(vertical = 6.dp),
+                    // room after the last hour, so the final hours can scroll out of the right fade
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp, end = 220.dp),
                 ) {
                     val rows = withDayMarks(hours)
                     itemsIndexed(rows, key = { _, r -> r.key }) { _, r ->

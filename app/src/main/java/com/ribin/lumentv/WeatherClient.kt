@@ -41,7 +41,7 @@ object WeatherClient {
             val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                 "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
                 "&hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,wind_speed_10m" +
-                "&forecast_days=7&timezone=auto$unitParam$windParam"
+                "&forecast_days=2&timezone=auto$unitParam$windParam" // today + tomorrow: always ≥ 24 h ahead
             val req = Request.Builder().url(url).header("User-Agent", "LumenTV/0.1").build()
             http.newCall(req).execute().use { resp ->
                 val root = JSONObject(resp.limitedBody())
@@ -73,7 +73,8 @@ object WeatherClient {
         val from = now?.withMinute(0)?.withSecond(0)?.withNano(0)
         fun num(a: org.json.JSONArray?, i: Int): Int? =
             a?.optDouble(i)?.takeIf { !it.isNaN() }?.let { Math.round(it).toInt() }
-        return (0 until times.length()).mapNotNull { i ->
+        // "Now" + the next 24 hours (the strip doesn't need more; less to parse and lay out)
+        return (0 until times.length()).asSequence().mapNotNull { i ->
             val t = java.time.LocalDateTime.parse(times.getString(i))
             if (from != null && t.isBefore(from)) return@mapNotNull null
             val c = codes.optInt(i, 0)
@@ -87,8 +88,10 @@ object WeatherClient {
                 rainPct = num(rain, i),
                 wind = num(wind, i),
             )
-        }
+        }.take(HOURS_AHEAD + 1).toList()
     }
+
+    private const val HOURS_AHEAD = 24
 
     /** WMO weather code -> short text. */
     private fun conditionText(code: Int): String = when (code) {
