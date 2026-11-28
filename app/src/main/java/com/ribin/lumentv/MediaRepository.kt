@@ -98,9 +98,29 @@ object MediaRepository {
         if (com.ribin.lumentv.demo.DemoMode.active) return com.ribin.lumentv.demo.DemoMode.items()
         val config = SettingsStore.read(context)
 
+        // LumenPlay installed: take its Home (merged titles, its order, local resume progress,
+        // watched state) so both apps agree. Missing / too old / slow → fetch ourselves below.
+        // Only when EVERY server in use here came from LumenPlay: one set up in LumenTV itself
+        // isn't in LumenPlay's Home, and its titles must not disappear.
+        val access = HomeLinkCodec.access(config)
+        val allFromLumenPlay = access.isNotEmpty() &&
+            (!config.plexActive() || config.plexState() == LocalServer.LINKED) &&
+            (!config.jellyfinActive() || config.jellyfinState() == LocalServer.LINKED) &&
+            (!config.embyActive() || config.embyState() == LocalServer.LINKED)
+        val linked = if (allFromLumenPlay && LumenPlayLink.isAvailable(context)) {
+            HomeLinkCodec.decode(LumenPlayLink.home(context), access)
+        } else null
+        android.util.Log.i("MediaRepository", if (linked != null) "home from LumenPlay: continue=${linked.continueWatching.size} recent=${linked.recentlyAdded.size}" else "home from servers (LumenPlay link not used: allFromLumenPlay=$allFromLumenPlay)")
+
         // Fetch everything concurrently. Watch Next needs no server config, so it
         // runs regardless — the rail can be populated by it alone (no Plex/Jellyfin).
-        val (apiItems, watchNext) = coroutineScope {
+        val (apiItems, watchNext) = if (linked != null) coroutineScope {
+            // LumenPlay's own Home: same titles, order and progress as LumenPlay shows
+            val wn = async { WatchNextClient.load(context) }
+            val cw = linked.continueWatching
+            if (UiPrefs.read(context).showNew) newItems = newFromLinked(linked.recentlyAdded, cw)
+            Pair(cw, wn.await())
+        } else coroutineScope {
             val jellyfin = async {
                 if (config.jellyfinActive()) {
                     JellyfinClient.continueWatching(
@@ -151,6 +171,20 @@ object MediaRepository {
     }
 
     private const val MAX_NEW = 6
+    private const val NEW_DAYS = 14
+
+    /** New from LumenPlay's Recently Added: added in the last [NEW_DAYS] days, not started or watched, not in Continue Watching. */
+    private fun newFromLinked(recent: List<MediaItem>, continueWatching: List<MediaItem>, now: Long = System.currentTimeMillis()): List<MediaItem> {
+        val cwTitles = continueWatching.mapTo(HashSet()) { it.title.normalizeTitle() }
+        val since = now - NEW_DAYS * 86_400_000L
+        return recent.asSequence()
+            .filter { it.addedAtMs >= since && !it.watched && it.progress <= 0f && it.positionMs == null }
+            .filter { it.title.normalizeTitle() !in cwTitles }
+            .distinctBy { it.title.normalizeTitle() }
+            .take(MAX_NEW)
+            .map { it.copy(isNew = true) }
+            .toList()
+    }
 
     /**
      * Recently added titles: one card per show (its newest episode / season), the same title

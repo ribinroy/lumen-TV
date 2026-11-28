@@ -17,7 +17,7 @@ data class WeatherState(
     val feelsLike: Int? = null,
     /** Short condition text, e.g. "Light rain". */
     val condition: String = "",
-    /** Hourly forecast from the current hour on (Open-Meteo: 7 days). */
+    /** Hourly forecast: the current hour + the next 24. */
     val hours: List<HourForecast> = emptyList(),
 )
 
@@ -76,6 +76,8 @@ data class MediaItem(
     val isNew: Boolean = false,
     /** When it was added to its server (epoch ms; 0 = unknown). */
     val addedAtMs: Long = 0L,
+    /** Watched (per LumenPlay's Home link; unknown = false). */
+    val watched: Boolean = false,
     /**
      * Key for hiding this row locally ("Remove from Continue Watching"). Includes the
      * progress, so resuming the title later (progress changes) brings it back.

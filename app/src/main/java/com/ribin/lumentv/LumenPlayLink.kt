@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -103,6 +104,26 @@ object LumenPlayLink {
         return runCatching { context.startActivity(intent); true }
             .onFailure { Log.w(TAG, "couldn't open LumenPlay: ${it.javaClass.simpleName}") }
             .getOrDefault(false)
+    }
+
+    /**
+     * LumenPlay's Continue Watching + Recently Added for LumenTV's Home (see [HomeLinkCodec]):
+     * its saved Home when at most [maxAgeMs] old, else freshly loaded. Null when LumenPlay is
+     * missing / untrusted / too old to know the method, or doesn't answer within [timeoutMs]
+     * (the binder call can't be interrupted, so it is awaited detached and simply abandoned).
+     */
+    suspend fun home(context: Context, maxAgeMs: Long = 5 * 60_000L, timeoutMs: Long = 15_000L): String? {
+        if (!providerTrusted(context.packageManager)) return null
+        val call = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).async {
+            runCatching {
+                context.contentResolver.call(
+                    Uri.parse("content://${LinkContract.AUTHORITY}"), HomeLinkContract.METHOD_GET_HOME, null,
+                    android.os.Bundle().apply { putLong(HomeLinkContract.EXTRA_MAX_AGE_MS, maxAgeMs) },
+                )?.getString(HomeLinkContract.KEY_PAYLOAD)
+            }.onFailure { Log.w(TAG, "LumenPlay home unavailable: ${it.javaClass.simpleName}") }.getOrNull()
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { call.await() }
+            .also { if (it == null && !call.isCompleted) Log.w(TAG, "LumenPlay home: no answer in ${timeoutMs}ms") }
     }
 
     /** LumenPlay's configured servers ("plex:<id>"), no tokens; null if unavailable. */
