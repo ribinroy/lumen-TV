@@ -659,6 +659,12 @@ private fun GetLumenPlayRow() {
     val busy = state is LumenPlayInstaller.State.Checking || state is LumenPlayInstaller.State.Downloading ||
         state is LumenPlayInstaller.State.Installing
     CardRow(onClick = { if (!busy) scope.launch { LumenPlayInstaller.start(context) } }) {
+        // LumenPlay's own "Spectrum" icon (bundled: there's no installed app to read it from yet)
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp))) {
+            Image(painterResource(R.drawable.lumenplay_icon_bg), null, Modifier.fillMaxSize())
+            Image(painterResource(R.drawable.lumenplay_icon_fg), null, Modifier.fillMaxSize().scale(1.45f))
+        }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             T("Get LumenPlay", 13.sp, FontWeight.SemiBold)
             Spacer(Modifier.height(2.dp))
