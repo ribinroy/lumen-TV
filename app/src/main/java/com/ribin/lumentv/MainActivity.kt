@@ -569,7 +569,7 @@ private fun Dashboard() {
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
             )
         }
-        // Left navigation: small bare icons; focusing one opens the glass panel over the grid.
+        // Left navigation: Dock-style icon stack; the focused icon magnifies with its neighbours.
         SideNav(
             apps = visibleApps,
             editMode = editMode,
@@ -1084,19 +1084,28 @@ private fun Shimmer(modifier: Modifier = Modifier) {
     )
 }
 
-private val NAV_ICON = 18.dp        // collapsed icon
-private val NAV_ICON_OPEN = 33.dp   // icon inside an open panel card
-private val NAV_PANEL_W = 320.dp
-private val NAV_START = 18.dp      // closed nav column: left edge...
+private val NAV_ICON = 18.dp        // resting icon size
+private val NAV_GAP = 7.dp
+private val NAV_START = 18.dp      // nav column: left edge...
 private val NAV_COL_W = 28.dp      // ...and width
-/** Vertical axis of the closed nav icons; the top-left logo is centred on it too. */
+/** Vertical axis of the nav icons; the top-left logo is centred on it too. */
 private val NAV_AXIS = NAV_START + NAV_COL_W / 2
+private val NAV_ICON_LEFT = NAV_AXIS - NAV_ICON / 2 // icons grow to the right from this edge
+
+/** Magnification by distance from the focused icon (macOS-Dock style falloff). */
+private fun navMagnify(distance: Int): Float = when (distance) {
+    0 -> 2.2f
+    1 -> 1.5f
+    2 -> 1.15f
+    else -> 1f
+}
 
 /**
- * Left navigation. Closed: the app icons as a small, tight stack on the left edge, no
- * background. When focus enters it, it opens into a dark liquid-glass panel of app cards
- * overlaying the grid (dimmed behind). Up/Down move, OK launches, Right/Back return to the grid;
- * holding OK enters edit mode (Up/Down reorder, OK hide, Back done).
+ * Left navigation, like the macOS Dock turned on its side: a tight stack of small app icons
+ * on the left edge. The focused icon magnifies (growing out to the right), its neighbours a
+ * little less, and its name appears beside it; a slim glass shelf shows only while the nav has
+ * focus. Up/Down move, OK launches, Right/Back return to the grid; holding OK enters edit mode
+ * (Up/Down reorder, OK hide, Back done).
  */
 @Composable
 private fun BoxScope.SideNav(
@@ -1111,104 +1120,67 @@ private fun BoxScope.SideNav(
     onOpenSettings: () -> Unit,
     onNav: () -> Unit,
     onLeave: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    var focusedCount by remember { mutableStateOf(0) }
-    val open = focusedCount > 0 || editMode
-    val t by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 520f), label = "nav")
-    // one requester per row (apps + Settings): Up/Down are moved by hand so focus never
-    // escapes into the grid behind the panel
+    // index of the focused row (apps..., then Settings), -1 = focus is elsewhere
+    var focusedIndex by remember { mutableStateOf(-1) }
+    val active = focusedIndex >= 0 || editMode
+    val shelf by animateFloatAsState(if (active) 1f else 0f, tween(220), label = "shelf")
+    // one requester per row: Up/Down are moved by hand so focus never escapes into the grid
     val count = apps.size + 1
     val rows = remember(count) { List(count) { FocusRequester() } }
-    val onRowFocus: (Boolean) -> Unit = { f -> focusedCount = (focusedCount + if (f) 1 else -1).coerceAtLeast(0) }
+    val onRowFocus: (Int, Boolean) -> Unit = { i, f ->
+        if (f) focusedIndex = i else if (focusedIndex == i) focusedIndex = -1
+    }
+    fun magnify(i: Int) = if (focusedIndex < 0) 1f else navMagnify(kotlin.math.abs(i - focusedIndex))
 
-    // dim the grid behind the open panel (darker on the left, where the panel sits)
-    if (t > 0.001f) Box(
-        Modifier.matchParentSize().graphicsLayer { alpha = t }.background(
-            Brush.horizontalGradient(listOf(Color(0xC005070D), Color(0x7305070D), Color(0x4005070D))),
-        ),
-    )
-    val panelShape = RoundedCornerShape(24.dp)
     Box(
-        modifier
-            .align(Alignment.TopStart)
-            .fillMaxHeight()
-            .padding(start = lerpDp(NAV_START, 14.dp, t), top = 14.dp, bottom = 14.dp)
-            .width(lerpDp(NAV_COL_W, NAV_PANEL_W, t)),
+        Modifier.align(Alignment.CenterStart).padding(start = NAV_ICON_LEFT - 5.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        // the glass panel itself — only drawn while open
-        if (t > 0.001f) Box(
-            Modifier.matchParentSize().graphicsLayer { alpha = t }
-                .shadow(40.dp, panelShape, clip = false, spotColor = Color.Black, ambientColor = Color.Black)
-                .clip(panelShape)
-                .background(Brush.linearGradient(
-                    0f to Color(0xD9161B28), 0.4f to Color(0xE00E121C), 1f to Color(0xEB080A12),
-                ))
-                .drawBehind {
-                    // inner sheen from the top-left and a faint cool glow bottom-right
-                    drawRect(Brush.radialGradient(
-                        listOf(Color.White.copy(0.10f), Color.Transparent),
-                        center = Offset(size.width * 0.2f, 0f), radius = size.width * 0.9f,
-                    ))
-                    drawRect(Brush.radialGradient(
-                        listOf(Color(0x147896FF), Color.Transparent),
-                        center = Offset(size.width * 0.9f, size.height), radius = size.width * 0.8f,
-                    ))
-                    // specular top edge
-                    drawRect(
-                        Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(0.32f), Color.Transparent)),
-                        size = Size(size.width, 1.dp.toPx()),
-                    )
-                }
-                .border(1.dp, Color.White.copy(0.14f), panelShape),
-        )
-        Column(
-            Modifier.fillMaxHeight().fillMaxWidth()
-                .padding(horizontal = lerpDp(0.dp, 13.dp, t), vertical = lerpDp(0.dp, 17.dp, t)),
-            verticalArrangement = if (open) Arrangement.Top else Arrangement.Center,
-            horizontalAlignment = if (open) Alignment.Start else Alignment.CenterHorizontally,
+        // slim glass shelf behind the resting icons; magnified icons pop out of it
+        if (shelf > 0.001f) Box(
+            Modifier.matchParentSize().padding(end = 0.dp)
+                .graphicsLayer { alpha = shelf },
         ) {
-            if (t > 0.5f) Row(
-                Modifier.padding(start = 5.dp, bottom = 8.dp).graphicsLayer { alpha = (t - 0.5f) * 2f },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Image(painterResource(R.drawable.lumen_logo), null, Modifier.size(22.dp))
-                Spacer(Modifier.width(9.dp))
-                Txt("LumenTV", Color.White, 15.sp, FontWeight.ExtraBold, maxLines = 1)
-            }
-            Column(
-                Modifier.weight(1f, fill = open).then(
-                    if (open) Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier,
-                ),
-                verticalArrangement = Arrangement.spacedBy(lerpDp(7.dp, 6.dp, t)),
-            ) {
-                apps.forEachIndexed { i, app ->
-                  // keyed by package: a reordered app keeps its composable, so focus moves with it
-                  androidx.compose.runtime.key(app.packageName) {
-                    NavItem(
-                        label = app.label, t = t, editMode = editMode,
+            val shape = RoundedCornerShape(9.dp)
+            Box(
+                Modifier.fillMaxHeight().width(NAV_ICON + 10.dp)
+                    .clip(shape)
+                    .background(Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x1AFFFFFF))))
+                    .background(Color(0x660A0C12))
+                    .border(0.5.dp, Color.White.copy(0.18f), shape),
+            )
+        }
+        Column(
+            Modifier.padding(start = 5.dp, top = 6.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(NAV_GAP),
+        ) {
+            apps.forEachIndexed { i, app ->
+                // keyed by package: a reordered app keeps its composable, so focus moves with it
+                androidx.compose.runtime.key(app.packageName) {
+                    NavIcon(
+                        label = app.label, magnify = magnify(i), editMode = editMode,
                         icon = { Image(app.icon, app.label, Modifier.fillMaxSize()) },
                         modifier = Modifier.focusRequester(rows[i]),
-                        onFocus = { f -> onRowFocus(f); if (f) { onFocusColor(app.color); onNav() } },
+                        onFocus = { f -> onRowFocus(i, f); if (f) { onFocusColor(app.color); onNav() } },
                         onClick = { if (editMode) onToggleHide(app) else onLaunch(app) },
                         onLongPress = { if (!editMode) onEnterEdit() },
                         onUp = { if (editMode) onMove(app, true) else if (i > 0) runCatching { rows[i - 1].requestFocus() } },
                         onDown = { if (editMode) onMove(app, false) else runCatching { rows[i + 1].requestFocus() } },
                         onLeave = { if (editMode) onExitEdit() else onLeave() },
                     )
-                  }
                 }
             }
-            if (!open) Box(Modifier.padding(vertical = 5.dp).width(9.dp).height(1.dp).background(Color.White.copy(0.16f)))
-            NavItem(
-                label = "Launcher settings", t = t, editMode = false,
+            Box(Modifier.padding(start = 4.5.dp).width(9.dp).height(1.dp).background(Color.White.copy(0.18f)))
+            NavIcon(
+                label = "Launcher settings", magnify = magnify(count - 1), editMode = false,
                 icon = {
-                    Box(Modifier.fillMaxSize().background(Color.White.copy(0.14f)), contentAlignment = Alignment.Center) {
-                        Txt("⚙", Color.White.copy(0.85f), lerpSp(9f, 15f, t), FontWeight.Normal)
+                    Box(Modifier.fillMaxSize().background(Color(0xFF2A2F3A)), contentAlignment = Alignment.Center) {
+                        Txt("⚙", Color.White.copy(0.85f), 9.sp * magnify(count - 1), FontWeight.Normal)
                     }
                 },
-                modifier = Modifier.focusRequester(rows[count - 1]).then(if (open) Modifier.padding(top = 8.dp) else Modifier),
-                onFocus = { f -> onRowFocus(f); if (f) onNav() },
+                modifier = Modifier.focusRequester(rows[count - 1]),
+                onFocus = { f -> onRowFocus(count - 1, f); if (f) onNav() },
                 onClick = { if (!editMode) onOpenSettings() },
                 onLongPress = {},
                 onUp = { if (count > 1) runCatching { rows[count - 2].requestFocus() } },
@@ -1219,10 +1191,10 @@ private fun BoxScope.SideNav(
     }
 }
 
-/** One nav entry: a bare small icon when closed, a glass card (icon + name) when open. */
+/** One dock icon: size springs with its magnification; the focused one shows its name beside it. */
 @Composable
-private fun NavItem(
-    label: String, t: Float, editMode: Boolean,
+private fun NavIcon(
+    label: String, magnify: Float, editMode: Boolean,
     icon: @Composable () -> Unit,
     modifier: Modifier,
     onFocus: (Boolean) -> Unit, onClick: () -> Unit, onLongPress: () -> Unit,
@@ -1230,16 +1202,11 @@ private fun NavItem(
 ) {
     var focused by remember { mutableStateOf(false) }
     var downAt by remember { mutableStateOf(-1L) }
-    val fa by animateFloatAsState(if (focused) 1f else 0f, tween(140), label = "navFocus")
-    val shape = RoundedCornerShape(lerpDp(5.dp, 14.dp, t))
-    val iconShape = RoundedCornerShape(lerpDp(5.dp, 9.dp, t))
-    val iconSize = lerpDp(NAV_ICON, NAV_ICON_OPEN, t)
-    val open = t > 0.5f
+    val size by animateDpAsState(NAV_ICON * magnify, spring(dampingRatio = 0.72f, stiffness = 620f), label = "navSize")
+    val la by animateFloatAsState(if (focused) 1f else 0f, tween(160), label = "navLabel")
+    val iconShape = RoundedCornerShape(size * 0.24f)
     Row(
         modifier
-            .then(if (open) Modifier.fillMaxWidth() else Modifier)
-            .height(lerpDp(NAV_ICON, 50.dp, t))
-            .graphicsLayer { val s = 1f + 0.04f * fa * t; scaleX = s; scaleY = s }
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; onFocus(it.isFocused) } }
             .onKeyEvent { e ->
                 val ev = e.nativeKeyEvent
@@ -1254,50 +1221,30 @@ private fun NavItem(
                     else -> false
                 }
             }
-            .focusable()
-            .then(
-                if (t > 0.001f) Modifier
-                    .clip(shape)
-                    // glass chip; the focused one is a brighter lens with a light rim + sheen
-                    .background(Brush.verticalGradient(listOf(
-                        Color.White.copy((0.045f + 0.155f * fa) * t),
-                        Color.White.copy((0.012f + 0.058f * fa) * t),
-                        Color.White.copy((0.012f + 0.088f * fa) * t),
-                    )))
-                    .drawBehind {
-                        if (fa > 0f) drawRect(
-                            Brush.linearGradient(
-                                listOf(Color.White.copy(0.16f * fa * t), Color.Transparent),
-                                start = Offset.Zero, end = Offset(size.width * 0.32f, size.height),
-                            ),
-                        )
-                        drawRect(Color.White.copy((0.07f + 0.48f * fa) * t), size = Size(size.width, 1.dp.toPx()))
-                    }
-                    .border(1.dp, Color.White.copy((0.05f + 0.29f * fa) * t), shape)
-                    .padding(horizontal = 11.dp)
-                else Modifier,
-            ),
+            .focusable(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(iconSize)
-                .graphicsLayer { alpha = 0.72f + 0.28f * maxOf(t, fa) }
-                .shadow(3.dp, iconShape, clip = false, spotColor = Color.Black, ambientColor = Color.Black)
+            Modifier.size(size)
+                .graphicsLayer { alpha = if (magnify > 1f) 1f else 0.78f }
+                .shadow(if (focused) 10.dp else 3.dp, iconShape, clip = false, spotColor = Color.Black, ambientColor = Color.Black)
                 .clip(iconShape)
-                .then(if (!open && focused) Modifier.border(1.dp, Color.White.copy(0.9f), iconShape) else Modifier),
+                .then(if (editMode && focused) Modifier.border(1.5.dp, Color(0xFF8FB9FF), iconShape) else Modifier),
         ) { icon() }
-        if (open) {
-            Spacer(Modifier.width(12.dp))
-            Txt(label, if (focused) Color.White else Color(0xB8E6EAF2), 15.sp,
-                if (focused) FontWeight.Bold else FontWeight.SemiBold, Modifier.weight(1f), maxLines = 1)
-            if (editMode && focused) Txt("▲▼", Color(0xFF8FB9FF), 10.sp, FontWeight.Bold)
+        // name tag to the right of the focused icon (like the Dock's tooltip)
+        if (la > 0.001f) Row(
+            Modifier.padding(start = 10.dp)
+                .graphicsLayer { alpha = la; translationX = (1f - la) * -6.dp.toPx() }
+                .background(Color(0xE6161A23), RoundedCornerShape(7.dp))
+                .border(0.5.dp, Color.White.copy(0.16f), RoundedCornerShape(7.dp))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Txt(label, Color.White, 12.sp, FontWeight.SemiBold, maxLines = 1)
+            if (editMode) Txt("  ▲▼", Color(0xFF8FB9FF), 9.sp, FontWeight.Bold, maxLines = 1)
         }
     }
 }
-
-private fun lerpDp(a: androidx.compose.ui.unit.Dp, b: androidx.compose.ui.unit.Dp, t: Float) = a + (b - a) * t
-private fun lerpSp(a: Float, b: Float, t: Float) = (a + (b - a) * t).sp
-
 
 @Composable
 private fun UpdateChip(text: String, onClick: () -> Unit, onFocus: () -> Unit, modifier: Modifier = Modifier) {
