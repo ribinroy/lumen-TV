@@ -56,7 +56,7 @@ private val CardBg = Color(0x0AFFFFFF)
 private val CardFocusedBg = Color(0x1FFFFFFF)
 private val BorderC = Color(0x12FFFFFF)
 
-/** One credit row: logo, "Built by Ribin Roy", both links, and a single QR to the site. */
+/** One credit row: logo, "Built with love", the site, and a QR to it. */
 @Composable
 internal fun CreditRow() {
     val context = LocalContext.current
@@ -64,9 +64,9 @@ internal fun CreditRow() {
         Image(painterResource(R.drawable.lumen_logo), contentDescription = null, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Label("Built by Ribin Roy", 13.sp, FontWeight.SemiBold, Color.White)
+            Label("Built with love", 13.sp, FontWeight.SemiBold, Color.White)
             Spacer(Modifier.height(2.dp))
-            Label("ribinroy.com  ·  github.com/ribinroy", 10.5.sp, FontWeight.Medium, Muted)
+            Label("ribinroy.com", 10.5.sp, FontWeight.Medium, Muted)
         }
         Spacer(Modifier.width(16.dp))
         QrCode(SITE_URL, 48.dp)
