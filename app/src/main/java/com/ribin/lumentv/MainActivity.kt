@@ -83,11 +83,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -621,7 +623,8 @@ private fun BoxScope.LogoIntro(onRisen: () -> Unit, onDone: () -> Unit) {
     )
     LaunchedEffect(Unit) {
         StartupTrace.mark("intro rise start")
-        rise.animateTo(1f, tween(760, easing = power3Out))
+        // one clock for the whole build-up; each tile eases on its own slice of it
+        rise.animateTo(1f, tween(INTRO_MS, easing = LinearEasing))
         StartupTrace.mark("intro rise end")
         onRisen()
         delay(360)
@@ -631,26 +634,96 @@ private fun BoxScope.LogoIntro(onRisen: () -> Unit, onDone: () -> Unit) {
         Modifier.matchParentSize().graphicsLayer { alpha = overlayAlpha }.background(Color(0xFF05070D)),
         contentAlignment = Alignment.Center,
     ) {
-        val p = rise.value
         // soft breathing glow behind the mark
         Box(
             Modifier.size(240.dp).graphicsLayer {
-                alpha = p * 0.9f; scaleX = pulse; scaleY = pulse
+                alpha = power3Out.transform(rise.value.coerceIn(0f, 1f)) * 0.9f; scaleX = pulse; scaleY = pulse
             }.background(
                 Brush.radialGradient(listOf(Color(0x335C8DE0), Color(0x120A1830), Color.Transparent)),
                 CircleShape,
             ),
         )
-        Image(
-            painter = painterResource(R.drawable.lumentv_mark),
-            contentDescription = null,
-            modifier = Modifier.size(88.dp).graphicsLayer {
-                alpha = p
-                translationY = (1f - p) * 42.dp.toPx()
-                val s = 0.82f + 0.18f * p
-                scaleX = s; scaleY = s
-            },
+        // the Masonry mark builds itself: tiles drop in as the grid fills, then the hero card
+        // lands, its glow blooms and one streak of light crosses it (all read in draw only)
+        androidx.compose.foundation.Canvas(Modifier.size(96.dp, 89.dp)) { drawIntroMark(rise.value, power3Out) }
+    }
+}
+
+private const val INTRO_MS = 1000
+private val PLACEHOLDER_GREY = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+    androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) },
+)
+/** Dark base every card's colour fill is blended onto (keeps cards opaque). */
+private val CARD_BASE = Color(0xFF0B0E16)
+
+/** Tiles of the Masonry mark in its 108-unit grid, in the order they appear: (x, y, w, h, alpha). */
+private val INTRO_TILES = listOf(
+    floatArrayOf(66f, 27f, 18f, 32f, 0.88f),
+    floatArrayOf(24f, 55f, 18f, 27f, 0.52f),
+    floatArrayOf(45f, 55f, 18f, 18f, 0.70f),
+    floatArrayOf(66f, 62f, 18f, 20f, 0.38f),
+)
+private val INTRO_SPECTRUM = listOf(Color(0xFFFFB35C), Color(0xFF9B7BFF), Color(0xFF38D0E6))
+
+/** Local 0..1 progress of a slice [start, start + len] of the intro clock, eased. */
+private fun slice(t: Float, start: Float, len: Float, ease: androidx.compose.animation.core.Easing) =
+    ease.transform(((t - start) / len).coerceIn(0f, 1f))
+
+/**
+ * The animated Masonry mark (same geometry as drawable/lumentv_mark: the 108-unit grid,
+ * cropped to x 21..87, y 24..85). [t] runs 0..1 over [INTRO_MS].
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawIntroMark(
+    t: Float, ease: androidx.compose.animation.core.Easing,
+) {
+    val u = size.width / 66f
+    fun x(v: Float) = (v - 21f) * u
+    fun y(v: Float) = (v - 24f) * u
+    val drop = 9f * u
+    // 1) the four tiles, staggered 80 ms apart, each easing in over 420 ms
+    INTRO_TILES.forEachIndexed { i, (tx, ty, tw, th, a) ->
+        val p = slice(t, 0.08f * i, 0.42f, ease)
+        if (p <= 0f) return@forEachIndexed
+        val sc = 0.86f + 0.14f * p
+        val cx = x(tx + tw / 2); val cy = y(ty + th / 2) - (1f - p) * drop
+        val w = tw * u * sc; val h = th * u * sc
+        drawRoundRect(
+            Color.White.copy(alpha = a * p),
+            topLeft = Offset(cx - w / 2, cy - h / 2), size = Size(w, h),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.5f * u * sc),
         )
+    }
+    // 2) the hero card lands last, with its glow and rim
+    val hp = slice(t, 0.30f, 0.50f, ease)
+    if (hp > 0f) {
+        val sc = 0.9f + 0.1f * hp
+        val cx = x(24f + 39f / 2); val cy = y(27f + 25f / 2) - (1f - hp) * drop
+        val w = 39f * u * sc; val h = 25f * u * sc
+        val tl = Offset(cx - w / 2, cy - h / 2)
+        val brush = Brush.linearGradient(INTRO_SPECTRUM, start = tl, end = Offset(tl.x + w, tl.y + h))
+        val r = androidx.compose.ui.geometry.CornerRadius(5f * u * sc)
+        val bloom = slice(t, 0.55f, 0.45f, ease)
+        val g = 3f * u * (1f + 0.6f * bloom)
+        drawRoundRect(brush, Offset(tl.x - g, tl.y - g), Size(w + 2 * g, h + 2 * g), androidx.compose.ui.geometry.CornerRadius(r.x + g), alpha = 0.28f * bloom)
+        drawRoundRect(brush, tl, Size(w, h), r, alpha = hp)
+        drawRoundRect(Color.White.copy(alpha = 0.95f * hp), tl, Size(w, h), r, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f * u))
+        // 3) one streak of light across the hero card
+        val sweep = slice(t, 0.62f, 0.34f, androidx.compose.animation.core.LinearEasing)
+        if (sweep in 0.001f..0.999f) {
+            val path = androidx.compose.ui.graphics.Path().apply {
+                addRoundRect(androidx.compose.ui.geometry.RoundRect(tl.x, tl.y, tl.x + w, tl.y + h, r))
+            }
+            clipPath(path) {
+                val bx = tl.x - w * 0.4f + (w * 1.8f) * sweep
+                drawRect(
+                    Brush.linearGradient(
+                        0f to Color.Transparent, 0.5f to Color.White.copy(alpha = 0.55f), 1f to Color.Transparent,
+                        start = Offset(bx - w * 0.22f, tl.y), end = Offset(bx + w * 0.22f, tl.y + h * 0.4f),
+                    ),
+                    topLeft = tl, size = Size(w, h),
+                )
+            }
+        }
     }
 }
 
@@ -727,6 +800,26 @@ private fun cardHeight(col: Int, row: Int) = when (col) {
     0 -> if (row % 2 == 0) CARD_TALL else CARD_SMALL
     1 -> if (row % 2 == 0) CARD_SMALL else CARD_TALL
     else -> CARD_MID
+}
+
+/**
+ * Masonry placement for items 1 until [count] (item 0 is the two-column hero): each card goes
+ * to the column whose bottom is currently highest (leftmost on a tie), taking that column's
+ * next height from [cardHeight]. Returns per column the (item index, card height) list.
+ */
+internal fun masonryColumns(count: Int): List<List<Pair<Int, androidx.compose.ui.unit.Dp>>> {
+    val gap = GRID_GAP.value
+    // columns 0 and 1 begin under the hero; column 2 beside it
+    val bottom = floatArrayOf(CARD_HERO.value + gap, CARD_HERO.value + gap, 0f)
+    val cols = List(GRID_COLS) { mutableListOf<Pair<Int, androidx.compose.ui.unit.Dp>>() }
+    for (i in 1 until count) {
+        var c = 0
+        for (k in 1 until GRID_COLS) if (bottom[k] < bottom[c] - 0.5f) c = k
+        val h = cardHeight(c, cols[c].size)
+        cols[c] += i to h
+        bottom[c] += h.value + gap
+    }
+    return cols
 }
 
 /** The weather strip at the head of the page (scrolls with the cards). */
@@ -826,20 +919,23 @@ private fun MasonryGrid(
                     )
                 }
             }
-            /** Items of masonry column [col] (after the hero), each with its row number. */
-            fun column(col: Int) = (1 until items.size).filter { (it - 1) % GRID_COLS == col }.mapIndexed { row, i -> i to row }
+            // Real masonry: every card after the hero goes into the column that currently ends
+            // highest (leftmost on a tie), so the grid fills row by row with no holes. The two
+            // columns under the hero start at its bottom; the third fills beside it first.
+            val placed = remember(items.size) { masonryColumns(items.size) }
+            fun column(col: Int) = placed[col]
 
             Row(horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
                 Column(Modifier.width(colW * 2 + GRID_GAP), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
                     Cell(0, CARD_HERO, colW * 2 + GRID_GAP)
                     Row(horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
                         for (col in 0..1) Column(Modifier.width(colW), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
-                            column(col).forEach { (i, row) -> Cell(i, cardHeight(col, row), colW) }
+                            column(col).forEach { (i, h) -> Cell(i, h, colW) }
                         }
                     }
                 }
                 Column(Modifier.width(colW), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
-                    column(2).forEach { (i, row) -> Cell(i, cardHeight(2, row), colW) }
+                    column(2).forEach { (i, h) -> Cell(i, h, colW) }
                 }
             }
         }
@@ -873,10 +969,17 @@ private fun GridCard(
             // focused: a soft glow in the artwork's colour spreading around the card
             .then(if (focused) Modifier.shadow(26.dp, shape, clip = false, spotColor = cardColor, ambientColor = cardColor) else Modifier)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(cardColor, cardColor.copy(alpha = 0.45f), Color(0xFF0B0E16)))),
+            // OPAQUE fill (the colours pre-blended onto the dark base): a see-through card let
+            // the focus shadow underneath show as a hard-edged box, and the sky's stars
+            .background(Brush.linearGradient(listOf(
+                cardColor.compositeOver(CARD_BASE),
+                cardColor.copy(alpha = 0.45f).compositeOver(CARD_BASE),
+                CARD_BASE,
+            ))),
     ) {
         // wide art fills the card; the poster stands in when there's no backdrop (or it 404s)
         var url by remember(item.id) { mutableStateOf(item.backdropUrl ?: item.posterUrl) }
+        var noArt by remember(item.id) { mutableStateOf(false) }
         if (url != null) {
             val request = remember(url) {
                 ImageRequest.Builder(ctx).data(url).allowHardware(false) // Palette reads pixels
@@ -903,10 +1006,18 @@ private fun GridCard(
                     loaded = true
                 },
                 onError = {
-                    if (url != item.posterUrl && item.posterUrl != null) url = item.posterUrl else loaded = true
+                    if (url != item.posterUrl && item.posterUrl != null) url = item.posterUrl
+                    else { loaded = true; noArt = true }
                 },
             )
         }
+        // no artwork at all: a quiet placeholder (the faint Masonry mark) instead of an empty fill
+        if (url == null || noArt) Image(
+            painterResource(R.drawable.lumentv_mark), null,
+            Modifier.align(Alignment.Center).size(if (height >= CARD_HERO) 64.dp else 40.dp).graphicsLayer { alpha = 0.16f },
+            // black and white here: the colour belongs to the real icon, not a stand-in
+            colorFilter = PLACEHOLDER_GREY,
+        )
         // light bottom scrim so the name reads over any artwork
         Box(Modifier.matchParentSize().background(
             Brush.verticalGradient(
