@@ -79,8 +79,8 @@ private fun RainLayer(w: Float, h: Float) {
     var tick by remember { mutableStateOf(0L) }
     LaunchedEffect(w, h) {
         var prev = 0L
-        while (true) withFrameNanos { t ->
-            val dt = if (prev == 0L) 0f else (t - prev) / 1_000_000_000f
+        while (true) AmbientClock.awaitFrame().let { t ->
+            val dt = AmbientClock.dt(prev, t)
             prev = t
             for (rn in runners) {
                 rn.y += rn.speed * dt       // slow trickle, straight down
@@ -129,8 +129,8 @@ private fun SnowLayer(w: Float, h: Float) {
     var tick by remember { mutableStateOf(0f) }
     LaunchedEffect(w, h) {
         var prev = 0L
-        while (true) withFrameNanos { t ->
-            val dt = if (prev == 0L) 0f else (t - prev) / 1_000_000_000f
+        while (true) AmbientClock.awaitFrame().let { t ->
+            val dt = AmbientClock.dt(prev, t)
             prev = t
             tick += dt
             for (f in flakes) {
@@ -156,19 +156,8 @@ private class Mote(var x: Float, var y: Float, val r: Float, val speed: Float, v
 
 @Composable
 private fun ClearLayer(w: Float, h: Float) {
-    val tr = rememberInfiniteTransition(label = "clear")
-    val pulse by tr.animateFloat(
-        0.97f, 1.04f,
-        infiniteRepeatable(tween(6500, easing = LinearEasing), RepeatMode.Reverse), label = "pulse",
-    )
-    val sway by tr.animateFloat(
-        -2.5f, 2.5f,
-        infiniteRepeatable(tween(15000, easing = LinearEasing), RepeatMode.Reverse), label = "sway",
-    )
-    val rayRot by tr.animateFloat(
-        0f, 360f,
-        infiniteRepeatable(tween(110000, easing = LinearEasing), RepeatMode.Restart), label = "rayRot",
-    )
+    // slow pulse / sway / ray rotation on the shared ambient clock (read in draw only)
+    val clock by rememberAmbientTime()
     val motes = remember(w, h) {
         List(18) {
             Mote(
@@ -184,8 +173,8 @@ private fun ClearLayer(w: Float, h: Float) {
     var time by remember { mutableStateOf(0f) }
     LaunchedEffect(w, h) {
         var prev = 0L
-        while (true) withFrameNanos { t ->
-            val dt = if (prev == 0L) 0f else (t - prev) / 1_000_000_000f
+        while (true) AmbientClock.awaitFrame().let { t ->
+            val dt = AmbientClock.dt(prev, t)
             prev = t
             time += dt
             for (m in motes) {
@@ -215,6 +204,9 @@ private fun ClearLayer(w: Float, h: Float) {
     val sun = Offset(w * 0.9f, -h * 0.03f)
     Canvas(Modifier.fillMaxSize()) {
         time // subscribe to motes
+        val pulse = 0.97f + 0.07f * tri(clock, 6.5f)
+        val sway = -2.5f + 5f * tri(clock, 15f)
+        val rayRot = 360f * saw(clock, 110f)
         // warm golden-hour atmosphere pooling from the sun corner (all variants)
         drawRect(
             brush = Brush.verticalGradient(listOf(Color(0x0CFFD79A), Color(0x03FFC27A), Color.Transparent), startY = 0f, endY = h * 0.68f),
@@ -273,8 +265,7 @@ private fun ClearLayer(w: Float, h: Float) {
 
 @Composable
 private fun MoonLayer(w: Float, h: Float) {
-    val tr = rememberInfiniteTransition(label = "moon")
-    val tw by tr.animateFloat(0f, 6.2832f, infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart), label = "tw")
+    val clock by rememberAmbientTime() // star twinkle phase, read in draw only
     val stars = remember(w, h) {
         List(48) {
             Mote(
@@ -289,6 +280,7 @@ private fun MoonLayer(w: Float, h: Float) {
     }
     val moon = Offset(w * 0.86f, h * 0.15f)
     Canvas(Modifier.fillMaxSize()) {
+        val tw = 6.2832f * saw(clock, 5.2f)
         // cool night wash from the top
         drawRect(Brush.verticalGradient(listOf(Color(0x18121A2E), Color.Transparent), startY = 0f, endY = h * 0.6f), size = size)
         // twinkling stars
@@ -328,8 +320,8 @@ private fun CloudsLayer(w: Float, h: Float) {
     var tick by remember { mutableStateOf(0L) }
     LaunchedEffect(w, h) {
         var prev = 0L
-        while (true) withFrameNanos { t ->
-            val dt = if (prev == 0L) 0f else (t - prev) / 1_000_000_000f
+        while (true) AmbientClock.awaitFrame().let { t ->
+            val dt = AmbientClock.dt(prev, t)
             prev = t
             for (c in clouds) { c.x += c.speed * dt; if (c.x - c.rx > w) c.x = -c.rx }
             tick = t
