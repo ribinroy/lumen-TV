@@ -155,7 +155,7 @@ private fun launchMedia(ctx: Context, item: MediaItem) {
     if (com.ribin.lumentv.demo.DemoMode.active) return // made-up titles: nothing to open
     // Plex / Jellyfin / Emby cards open in LumenPlay when it's installed, has the server and
     // the user hasn't chosen "Server app" (Settings); otherwise the owning app as before.
-    if ((item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN || item.origin == Origin.EMBY) && LumenPlayLink.isAvailable(ctx)) {
+    if ((item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN) && LumenPlayLink.isAvailable(ctx)) {
         val owner = ctx as? androidx.lifecycle.LifecycleOwner
         if (owner != null) {
             owner.lifecycleScope.launch {
