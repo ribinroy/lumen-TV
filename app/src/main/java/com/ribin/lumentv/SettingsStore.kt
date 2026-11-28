@@ -29,6 +29,16 @@ data class LumenConfig(
     /** Signed in but switched off: kept, yet left out of Continue Watching. */
     val plexPaused: Boolean = false,
     val jellyfinPaused: Boolean = false,
+    /** Emby — only ever imported from LumenPlay (same API as Jellyfin; no own sign-in here). */
+    val embyUrl: String = "",
+    val embyUser: String = "",
+    val embyToken: String = "",
+    val embyUserId: String = "",
+    val embyDeviceId: String = DEFAULT_JELLYFIN_DEVICE_ID,
+    val embySource: String = "",
+    val embyServerName: String = "",
+    val embyRemoved: Boolean = false,
+    val embyPaused: Boolean = false,
 ) {
     override fun toString() =
         "LumenConfig(jellyfinUrl=$jellyfinUrl, jellyfinUser=$jellyfinUser, plexUrl=$plexUrl, " +
@@ -43,6 +53,16 @@ internal fun LumenConfig.plexState(): LocalServer = when {
     plexSource == LinkContract.SOURCE_LUMENPLAY -> LocalServer.LINKED
     else -> LocalServer.OWN
 }
+
+internal fun LumenConfig.embyState(): LocalServer = when {
+    !embyReady() -> LocalServer.NONE
+    embySource == LinkContract.SOURCE_LUMENPLAY -> LocalServer.LINKED
+    else -> LocalServer.OWN
+}
+
+fun LumenConfig.embyReady(): Boolean = embyUrl.isNotBlank() && embyToken.isNotBlank() && embyUserId.isNotBlank()
+
+fun LumenConfig.embyActive(): Boolean = embyReady() && !embyPaused
 
 internal fun LumenConfig.jellyfinState(): LocalServer = when {
     !jellyfinReady() -> LocalServer.NONE
@@ -79,6 +99,15 @@ object SettingsStore {
     private val JELLYFIN_REMOVED = androidx.datastore.preferences.core.booleanPreferencesKey("jellyfin_removed")
     private val PLEX_PAUSED = androidx.datastore.preferences.core.booleanPreferencesKey("plex_paused")
     private val JELLYFIN_PAUSED = androidx.datastore.preferences.core.booleanPreferencesKey("jellyfin_paused")
+    private val EMBY_URL = stringPreferencesKey("emby_url")
+    private val EMBY_USER = stringPreferencesKey("emby_user")
+    private val EMBY_TOKEN = stringPreferencesKey("emby_token")
+    private val EMBY_USER_ID = stringPreferencesKey("emby_user_id")
+    private val EMBY_DEVICE_ID = stringPreferencesKey("emby_device_id")
+    private val EMBY_SOURCE = stringPreferencesKey("emby_source")
+    private val EMBY_SERVER_NAME = stringPreferencesKey("emby_server_name")
+    private val EMBY_REMOVED = androidx.datastore.preferences.core.booleanPreferencesKey("emby_removed")
+    private val EMBY_PAUSED = androidx.datastore.preferences.core.booleanPreferencesKey("emby_paused")
 
     suspend fun read(context: Context): LumenConfig {
         val prefs = context.dataStore.data.first()
@@ -101,6 +130,15 @@ object SettingsStore {
                 jellyfinRemoved = prefs[JELLYFIN_REMOVED] ?: false,
                 plexPaused = prefs[PLEX_PAUSED] ?: false,
                 jellyfinPaused = prefs[JELLYFIN_PAUSED] ?: false,
+                embyUrl = prefs[EMBY_URL].orEmpty(),
+                embyUser = prefs[EMBY_USER].orEmpty(),
+                embyToken = SecretBox.decrypt(prefs[EMBY_TOKEN].orEmpty()),
+                embyUserId = prefs[EMBY_USER_ID].orEmpty(),
+                embyDeviceId = prefs[EMBY_DEVICE_ID]?.ifBlank { null } ?: DEFAULT_JELLYFIN_DEVICE_ID,
+                embySource = prefs[EMBY_SOURCE].orEmpty(),
+                embyServerName = prefs[EMBY_SERVER_NAME].orEmpty(),
+                embyRemoved = prefs[EMBY_REMOVED] ?: false,
+                embyPaused = prefs[EMBY_PAUSED] ?: false,
             )
         }
         // One-time migration: tokens saved by older builds are plaintext — re-save them
@@ -151,6 +189,42 @@ object SettingsStore {
         }
     }
 
+    /** Emby imported from LumenPlay (token Keystore-encrypted, like the others). */
+    suspend fun saveEmby(
+        context: Context,
+        url: String,
+        user: String,
+        token: String,
+        userId: String,
+        deviceId: String,
+        source: String,
+        serverName: String,
+    ) {
+        val enc = withContext(Dispatchers.IO) { SecretBox.encrypt(token) }
+        context.dataStore.edit { prefs ->
+            prefs[EMBY_URL] = url.trimUrl()
+            prefs[EMBY_USER] = user.trim()
+            prefs[EMBY_TOKEN] = enc
+            prefs[EMBY_USER_ID] = userId
+            prefs[EMBY_DEVICE_ID] = deviceId
+            prefs[EMBY_SOURCE] = source
+            prefs[EMBY_SERVER_NAME] = serverName
+            prefs[EMBY_REMOVED] = false
+        }
+    }
+
+    /** Forget the Emby server (and keep LumenPlay's easy link from bringing it back). */
+    suspend fun removeEmby(context: Context) {
+        context.dataStore.edit { prefs ->
+            listOf(EMBY_URL, EMBY_USER, EMBY_TOKEN, EMBY_USER_ID, EMBY_DEVICE_ID, EMBY_SOURCE, EMBY_SERVER_NAME).forEach { prefs.remove(it) }
+            prefs[EMBY_REMOVED] = true
+        }
+    }
+
+    suspend fun setEmbyPaused(context: Context, paused: Boolean) {
+        context.dataStore.edit { it[EMBY_PAUSED] = paused }
+    }
+
     /** Forget the Plex server (and keep LumenPlay's easy link from bringing it back). */
     suspend fun removePlex(context: Context) {
         context.dataStore.edit { prefs ->
@@ -166,7 +240,7 @@ object SettingsStore {
 
     /** An explicit "Sync with LumenPlay" undoes earlier removals. */
     suspend fun clearRemoved(context: Context) {
-        context.dataStore.edit { prefs -> prefs.remove(PLEX_REMOVED); prefs.remove(JELLYFIN_REMOVED) }
+        context.dataStore.edit { prefs -> prefs.remove(PLEX_REMOVED); prefs.remove(JELLYFIN_REMOVED); prefs.remove(EMBY_REMOVED) }
     }
 
     suspend fun savePlex(

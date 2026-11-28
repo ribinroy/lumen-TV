@@ -113,6 +113,12 @@ object MediaRepository {
                     PlexClient.onDeck(config.plexUrl, config.plexToken)
                 } else emptyList()
             }
+            // Emby (imported from LumenPlay) speaks Jellyfin's API
+            val emby = async {
+                if (config.embyActive()) {
+                    JellyfinClient.continueWatching(config.embyUrl, config.embyUserId, config.embyToken, Origin.EMBY)
+                } else emptyList()
+            }
             val wn = async { WatchNextClient.load(context) }
             val showNew = UiPrefs.read(context).showNew
             val jfNew = async {
@@ -122,8 +128,12 @@ object MediaRepository {
             val plexNew = async {
                 if (showNew && config.plexActive()) PlexClient.recentlyAdded(config.plexUrl, config.plexToken) else emptyList()
             }
-            val cw = mergeAcrossServers(jellyfin.await() + plex.await())
-            newItems = newestFirst(jfNew.await() + plexNew.await(), cw)
+            val embyNew = async {
+                if (showNew && config.embyActive()) JellyfinClient.recentlyAdded(config.embyUrl, config.embyUserId, config.embyToken, origin = Origin.EMBY)
+                else emptyList()
+            }
+            val cw = mergeAcrossServers(jellyfin.await() + plex.await() + emby.await())
+            newItems = newestFirst(jfNew.await() + plexNew.await() + embyNew.await(), cw)
             Pair(cw, wn.await())
         }
 
@@ -213,6 +223,6 @@ object MediaRepository {
     suspend fun isConfigured(context: Context): Boolean {
         if (com.ribin.lumentv.demo.DemoMode.active) return true
         val c = SettingsStore.read(context)
-        return c.jellyfinActive() || c.plexActive()
+        return c.jellyfinActive() || c.plexActive() || c.embyActive()
     }
 }

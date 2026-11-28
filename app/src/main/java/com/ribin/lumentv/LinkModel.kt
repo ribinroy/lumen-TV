@@ -61,9 +61,13 @@ internal object LinkTrust {
  * strict parser, so a link we build is always one it accepts.
  */
 internal fun lumenPlayLink(kind: String, serverId: String?, itemId: String, positionMs: Long?): String? {
-    if (kind != "plex" && kind != "jellyfin") return null
     if (serverId == null || !LINK_SERVER_ID.matches(serverId)) return null
-    val idOk = if (kind == "plex") LINK_PLEX_ITEM.matches(itemId) else LINK_JELLYFIN_ITEM.matches(itemId)
+    val idOk = when (kind) {
+        "plex" -> LINK_PLEX_ITEM.matches(itemId)
+        "jellyfin" -> LINK_JELLYFIN_ITEM.matches(itemId)
+        "emby" -> LINK_EMBY_ITEM.matches(itemId)
+        else -> return null
+    }
     if (!idOk) return null
     val pos = positionMs?.takeIf { it in 1..LINK_MAX_POSITION_MS }?.let { "&pos=$it" }.orEmpty()
     return "lumenplay://play?server=$kind:$serverId&id=$itemId$pos"
@@ -73,6 +77,8 @@ private val LINK_SERVER_ID = Regex("^[A-Za-z0-9-]{1,64}$")
 private val LINK_PLEX_ITEM = Regex("^[0-9]{1,12}$")
 private val LINK_JELLYFIN_ITEM =
     Regex("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+/** Emby item ids are numeric (as in LumenPlay's parser). */
+private val LINK_EMBY_ITEM = Regex("^[0-9]{1,19}$")
 private const val LINK_MAX_POSITION_MS = 48L * 60 * 60 * 1000
 
 internal data class LinkedPlex(
@@ -97,7 +103,8 @@ internal data class LinkedJellyfin(
         "LinkedJellyfin(baseUrl=$baseUrl, userId=$userId, userName=$userName, serverName=$serverName, token=***)"
 }
 
-internal data class LinkedServers(val plex: LinkedPlex? = null, val jellyfin: LinkedJellyfin? = null)
+/** [emby] uses the Jellyfin shape: same API, a token bound to a user + DeviceId. */
+internal data class LinkedServers(val plex: LinkedPlex? = null, val jellyfin: LinkedJellyfin? = null, val emby: LinkedJellyfin? = null)
 
 internal object LinkPayload {
     private val json = Json { ignoreUnknownKeys = true }
@@ -109,6 +116,7 @@ internal object LinkPayload {
         val list = root["servers"] as? JsonArray ?: return LinkedServers()
         var plex: LinkedPlex? = null
         var jellyfin: LinkedJellyfin? = null
+        var emby: LinkedJellyfin? = null
         for (el in list) {
             val o = el as? JsonObject ?: continue
             fun str(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.ifEmpty { null }
@@ -128,17 +136,25 @@ internal object LinkPayload {
                         deviceId = str("deviceId"),
                     )
                 }
+                "emby" -> if (emby == null) {
+                    val userId = str("userId") ?: continue
+                    emby = LinkedJellyfin(
+                        baseUrl = base, token = token, userId = userId,
+                        userName = str("userName").orEmpty(), serverName = str("serverName").orEmpty(),
+                        deviceId = str("deviceId"),
+                    )
+                }
             }
         }
-        return LinkedServers(plex, jellyfin)
+        return LinkedServers(plex, jellyfin, emby)
     }
 }
 
 /** What LumenTV has now, per kind: nothing, its own sign-in, or a copy from LumenPlay. */
 internal enum class LocalServer { NONE, OWN, LINKED }
 
-internal data class ImportPlan(val plex: LinkedPlex?, val jellyfin: LinkedJellyfin?) {
-    val isEmpty get() = plex == null && jellyfin == null
+internal data class ImportPlan(val plex: LinkedPlex?, val jellyfin: LinkedJellyfin?, val emby: LinkedJellyfin? = null) {
+    val isEmpty get() = plex == null && jellyfin == null && emby == null
 }
 
 /**
@@ -153,10 +169,12 @@ internal fun planImport(
     jellyfinNow: LocalServer,
     offered: LinkedServers,
     refreshLinked: Boolean,
+    embyNow: LocalServer = LocalServer.NONE,
 ): ImportPlan {
     fun wanted(now: LocalServer) = now == LocalServer.NONE || (refreshLinked && now == LocalServer.LINKED)
     return ImportPlan(
         plex = offered.plex?.takeIf { wanted(plexNow) },
         jellyfin = offered.jellyfin?.takeIf { wanted(jellyfinNow) },
+        emby = offered.emby?.takeIf { wanted(embyNow) },
     )
 }

@@ -87,7 +87,8 @@ data class MediaItem(
 val MediaItem.allCopies: List<MediaItem> get() = listOf(this) + alternatives
 
 /** Where a Continue Watching item came from. */
-enum class Origin { PLEX, JELLYFIN, WATCH_NEXT, OTHER }
+/** Where a card comes from. EMBY speaks Jellyfin's API (imported from LumenPlay only). */
+enum class Origin { PLEX, JELLYFIN, EMBY, WATCH_NEXT, OTHER }
 
 private val EPISODE_MARKER = Regex("""\bS\d+\s*E\d+\b""", RegexOption.IGNORE_CASE)
 

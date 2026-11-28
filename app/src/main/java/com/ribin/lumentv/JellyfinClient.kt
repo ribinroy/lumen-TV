@@ -23,7 +23,10 @@ internal fun jellyfinAuthHeader(deviceId: String): String {
 internal val JELLYFIN_AUTH_HEADER = jellyfinAuthHeader(DEFAULT_JELLYFIN_DEVICE_ID)
 internal val JELLYFIN_JSON = "application/json; charset=utf-8".toMediaType()
 
-/** Minimal Jellyfin client: authenticate + Continue Watching ("Resume"). */
+/** Emby's Android TV app (owner-app fallback for an Emby card). */
+internal const val EMBY_TV_PACKAGE = "tv.emby.embyatv"
+
+/** Minimal Jellyfin client: authenticate + Continue Watching ("Resume"). Also used for Emby (same API). */
 object JellyfinClient {
     private const val TAG = "JellyfinClient"
 
@@ -64,6 +67,8 @@ object JellyfinClient {
         baseUrl: String,
         userId: String,
         token: String,
+        /** [Origin.EMBY] for an Emby server (same API): cards say "Emby", fall back to its app. */
+        origin: Origin = Origin.JELLYFIN,
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
             val base = baseUrl.trimUrl()
@@ -80,7 +85,7 @@ object JellyfinClient {
                 if (!resp.isSuccessful) error("Resume failed: HTTP ${resp.code}")
                 val items = JSONObject(text).optJSONArray("Items") ?: return@use emptyList()
                 (0 until items.length()).mapNotNull { i ->
-                    runCatching { parseItem(base, token, items.getJSONObject(i)) }.getOrNull()
+                    runCatching { parseItem(base, token, items.getJSONObject(i), origin) }.getOrNull()
                 }
             }
         }.getOrElse {
@@ -93,7 +98,7 @@ object JellyfinClient {
      * GET /Users/{userId}/Items/Latest → movies / episodes added in the last [days] days that
      * haven't been played or started (empty on any failure).
      */
-    suspend fun recentlyAdded(baseUrl: String, userId: String, token: String, days: Int = 14): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun recentlyAdded(baseUrl: String, userId: String, token: String, days: Int = 14, origin: Origin = Origin.JELLYFIN): List<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
             val base = baseUrl.trimUrl()
             val url = "$base/Users/$userId/Items/Latest" +
@@ -116,13 +121,13 @@ object JellyfinClient {
                         if (d.isBlank()) 0L else runCatching { java.time.Instant.parse(d).toEpochMilli() }.getOrDefault(0L)
                     }
                     if (started || added < since) return@mapNotNull null
-                    runCatching { parseItem(base, token, obj).copy(isNew = true, addedAtMs = added) }.getOrNull()
+                    runCatching { parseItem(base, token, obj, origin).copy(isNew = true, addedAtMs = added) }.getOrNull()
                 }
             }
         }.getOrElse { Log.w(TAG, "recentlyAdded failed", it); emptyList() }
     }
 
-    private fun parseItem(base: String, token: String, obj: JSONObject): MediaItem {
+    private fun parseItem(base: String, token: String, obj: JSONObject, origin: Origin = Origin.JELLYFIN): MediaItem {
         val id = obj.getString("Id")
         val type = obj.optString("Type")
         val name = obj.optString("Name")
@@ -172,10 +177,10 @@ object JellyfinClient {
             backdropUrl = "$base/Items/$imageId/Images/Backdrop?maxWidth=960&quality=85",
             progress = progress,
             color = Color(0xFF3A5A7A),
-            source = "Jellyfin",
-            launchPackage = "org.jellyfin.androidtv",
+            source = if (origin == Origin.EMBY) "Emby" else "Jellyfin",
+            launchPackage = if (origin == Origin.EMBY) EMBY_TV_PACKAGE else "org.jellyfin.androidtv",
             isEpisode = isEpisode,
-            origin = Origin.JELLYFIN,
+            origin = origin,
             serverId = obj.optString("ServerId").ifBlank { null },
             positionMs = (userData?.optLong("PlaybackPositionTicks", 0L) ?: 0L).div(10_000L).takeIf { it > 0L },
             providerIds = providerIds(obj.optJSONObject("ProviderIds")),

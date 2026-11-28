@@ -574,6 +574,7 @@ internal fun serversSummary(c: LumenConfig?): String {
     val parts = listOfNotNull(
         if (c.plexReady()) "Plex" + (if (c.plexState() == LocalServer.LINKED) " (via LumenPlay)" else "") + (if (c.plexPaused) " (off)" else "") else null,
         if (c.jellyfinReady()) "Jellyfin" + (if (c.jellyfinState() == LocalServer.LINKED) " (via LumenPlay)" else "") + (if (c.jellyfinPaused) " (off)" else "") else null,
+        if (c.embyReady()) "Emby (via LumenPlay)" + (if (c.embyPaused) " (off)" else "") else null,
     )
     return if (parts.isEmpty()) "Connect Plex and Jellyfin for Continue Watching" else "Connected: " + parts.joinToString(" · ")
 }

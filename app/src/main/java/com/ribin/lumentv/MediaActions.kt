@@ -18,7 +18,7 @@ object MediaActions {
     private val http = Http.client
     private val EMPTY = ByteArray(0).toRequestBody(null)
 
-    fun canMarkWatched(item: MediaItem) = item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN
+    fun canMarkWatched(item: MediaItem) = item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN || item.origin == Origin.EMBY
 
     /** Mark the item as played on its server. True on success. */
     /** Mark watched on every server the card stands for (a merged card has two copies). */
@@ -37,11 +37,11 @@ object MediaActions {
                         .build()
                     call(Request.Builder().url(url).header("X-Plex-Token", c.plexToken).get().build())
                 }
-                Origin.JELLYFIN -> {
-                    val base = c.jellyfinUrl.trimUrl()
-                    // 10.9+ route first, then the legacy /Users/{id}/PlayedItems route.
-                    call(jf(c, "$base/UserItems/${seg(item.id)}/Played?userId=${seg(c.jellyfinUserId)}").post(EMPTY).build()) ||
-                        call(jf(c, "$base/Users/${seg(c.jellyfinUserId)}/PlayedItems/${seg(item.id)}").post(EMPTY).build())
+                Origin.JELLYFIN, Origin.EMBY -> {
+                    val a = JfAccount.of(c, item.origin)
+                    // 10.9+ route first, then the legacy /Users/{id}/PlayedItems route (Emby's).
+                    call(jf(a, "${a.base}/UserItems/${seg(item.id)}/Played?userId=${seg(a.userId)}").post(EMPTY).build()) ||
+                        call(jf(a, "${a.base}/Users/${seg(a.userId)}/PlayedItems/${seg(item.id)}").post(EMPTY).build())
                 }
                 else -> false
             }
@@ -71,12 +71,12 @@ object MediaActions {
                             .build()
                         call(Request.Builder().url(url).header("X-Plex-Token", c.plexToken).put(EMPTY).build())
                     }
-                    Origin.JELLYFIN -> {
-                        val base = c.jellyfinUrl.trimUrl()
-                        val uid = seg(c.jellyfinUserId)
+                    Origin.JELLYFIN, Origin.EMBY -> {
+                        val a = JfAccount.of(c, item.origin)
+                        val uid = seg(a.userId)
                         val id = seg(item.id)
-                        call(jf(c, "$base/UserItems/$id/HideFromResume?userId=$uid&hide=true").post(EMPTY).build()) ||
-                            call(jf(c, "$base/Users/$uid/Items/$id/HideFromResume?hide=true").post(EMPTY).build())
+                        call(jf(a, "${a.base}/UserItems/$id/HideFromResume?userId=$uid&hide=true").post(EMPTY).build()) ||
+                            call(jf(a, "${a.base}/Users/$uid/Items/$id/HideFromResume?hide=true").post(EMPTY).build())
                     }
                     else -> false
                 }
@@ -91,9 +91,18 @@ object MediaActions {
         return true
     }
 
-    private fun jf(c: LumenConfig, url: String) = Request.Builder().url(url)
-        .header("X-Emby-Token", c.jellyfinToken)
-        .header("X-Emby-Authorization", jellyfinAuthHeader(c.jellyfinDeviceId))
+    /** A Jellyfin-API account: the Jellyfin server, or Emby (same routes, its own sign-in). */
+    private class JfAccount(val base: String, val userId: String, val token: String, val deviceId: String) {
+        companion object {
+            fun of(c: LumenConfig, origin: Origin) =
+                if (origin == Origin.EMBY) JfAccount(c.embyUrl.trimUrl(), c.embyUserId, c.embyToken, c.embyDeviceId)
+                else JfAccount(c.jellyfinUrl.trimUrl(), c.jellyfinUserId, c.jellyfinToken, c.jellyfinDeviceId)
+        }
+    }
+
+    private fun jf(a: JfAccount, url: String) = Request.Builder().url(url)
+        .header("X-Emby-Token", a.token)
+        .header("X-Emby-Authorization", jellyfinAuthHeader(a.deviceId))
 
     private fun seg(s: String) = android.net.Uri.encode(s)
 

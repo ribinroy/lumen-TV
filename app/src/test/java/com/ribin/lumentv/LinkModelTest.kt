@@ -121,4 +121,38 @@ class LinkModelTest {
         assertEquals("lumenplay://play?server=plex:a&id=1", lumenPlayLink("plex", "a", "1", -5L))
         assertEquals("lumenplay://play?server=plex:a&id=1", lumenPlayLink("plex", "a", "1", 0L))
     }
+
+    // --- Emby (imported from LumenPlay, Jellyfin API) ------------------------------------
+
+    @Test fun decodesEmbyAlongsideTheOthers() {
+        val payload = """{"v":1,"servers":[
+            {"kind":"plex","baseUrl":"http://192.168.0.2:32400","serverId":"m","serverName":"Den","userName":"R","token":"P"},
+            {"kind":"jellyfin","baseUrl":"http://192.168.0.2:8096","serverId":"j","serverName":"Thia","userName":"T","token":"J","userId":"uj","deviceId":"lumenplay-1"},
+            {"kind":"emby","baseUrl":"http://192.168.0.3:8096/","serverId":"e","serverName":"Attic","userName":"A","token":"E","userId":"ue","deviceId":"lumenplay-1"}
+        ]}"""
+        val s = LinkPayload.decode(payload)
+        assertEquals("http://192.168.0.3:8096", s.emby?.baseUrl)
+        assertEquals("ue", s.emby?.userId)
+        assertEquals("lumenplay-1", s.emby?.deviceId)
+        assertEquals("Attic", s.emby?.serverName)
+        assertEquals("uj", s.jellyfin?.userId) // Jellyfin unaffected
+        // an Emby entry without a user id is dropped (its token is bound to that user)
+        assertNull(LinkPayload.decode("""{"servers":[{"kind":"emby","baseUrl":"http://h:8096","token":"E"}]}""").emby)
+    }
+
+    @Test fun importsEmbyLikeTheOtherKinds() {
+        val offered = LinkPayload.decode("""{"servers":[{"kind":"emby","baseUrl":"http://h:8096","token":"E","userId":"u"}]}""")
+        // missing here → imported; own / linked copies follow the same rules as Jellyfin
+        assertEquals("E", planImport(LocalServer.OWN, LocalServer.OWN, offered, false, LocalServer.NONE).emby?.token)
+        assertNull(planImport(LocalServer.OWN, LocalServer.OWN, offered, true, LocalServer.OWN).emby)
+        assertNull(planImport(LocalServer.OWN, LocalServer.OWN, offered, false, LocalServer.LINKED).emby)
+        assertEquals("E", planImport(LocalServer.OWN, LocalServer.OWN, offered, true, LocalServer.LINKED).emby?.token)
+        assertTrue(planImport(LocalServer.OWN, LocalServer.OWN, LinkedServers(), false, LocalServer.NONE).isEmpty)
+    }
+
+    @Test fun embyCardLinksUseNumericIds() {
+        assertEquals("lumenplay://play?server=emby:abc123&id=4567&pos=60000", lumenPlayLink("emby", "abc123", "4567", 60_000))
+        assertNull(lumenPlayLink("emby", "abc123", "0123456789abcdef0123456789abcdef", null)) // not an Emby id
+        assertNull(lumenPlayLink("kodi", "abc123", "1", null))
+    }
 }

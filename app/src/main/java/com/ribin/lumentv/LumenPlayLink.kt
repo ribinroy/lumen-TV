@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 
 /**
- * "Easy link": picks up the Plex / Jellyfin servers configured in LumenPlay so the user
+ * "Easy link": picks up the Plex / Jellyfin / Emby servers configured in LumenPlay so the user
  * never signs in twice. LumenPlay's provider only answers LumenTV (package + pinned signing
  * certificate), and LumenTV only asks a provider that is LumenPlay signed with ITS pinned
  * certificate. Imported tokens go straight into LumenTV's own Keystore-encrypted store
@@ -38,11 +38,12 @@ object LumenPlayLink {
             val now = SettingsStore.read(app)
             val plexNow = now.plexState()
             val jfNow = now.jellyfinState()
+            val embyNow = now.embyState()
             // nothing could change: don't wake LumenPlay's process at all
-            if (!refreshLinked && plexNow != LocalServer.NONE && jfNow != LocalServer.NONE) return@withLock false
-            if (plexNow == LocalServer.OWN && jfNow == LocalServer.OWN) return@withLock false
+            if (!refreshLinked && plexNow != LocalServer.NONE && jfNow != LocalServer.NONE && embyNow != LocalServer.NONE) return@withLock false
+            if (plexNow == LocalServer.OWN && jfNow == LocalServer.OWN && embyNow == LocalServer.OWN) return@withLock false
             val offered = fetch(app) ?: return@withLock false
-            val plan = planImport(plexNow, jfNow, offered, refreshLinked)
+            val plan = planImport(plexNow, jfNow, offered, refreshLinked, embyNow)
             if (plan.isEmpty) return@withLock false
             var changed = false
             // a server the user removed in LumenTV stays removed (until an explicit Sync)
@@ -61,7 +62,16 @@ object LumenPlayLink {
                     changed = true
                 }
             }
-            if (changed) Log.i(TAG, "imported from LumenPlay: plex=${plan.plex != null} jellyfin=${plan.jellyfin != null}")
+            plan.emby?.takeUnless { now.embyRemoved }?.let { e ->
+                val device = e.deviceId ?: DEFAULT_JELLYFIN_DEVICE_ID
+                if (now.embyState() != LocalServer.LINKED || e.baseUrl != now.embyUrl || e.token != now.embyToken ||
+                    e.userId != now.embyUserId || device != now.embyDeviceId || e.serverName != now.embyServerName
+                ) {
+                    SettingsStore.saveEmby(app, e.baseUrl, e.userName, e.token, e.userId, device, LinkContract.SOURCE_LUMENPLAY, e.serverName)
+                    changed = true
+                }
+            }
+            if (changed) Log.i(TAG, "imported from LumenPlay: plex=${plan.plex != null} jellyfin=${plan.jellyfin != null} emby=${plan.emby != null}")
             changed
         }
     }
@@ -82,6 +92,7 @@ object LumenPlayLink {
         val kind = when (item.origin) {
             Origin.PLEX -> "plex"
             Origin.JELLYFIN -> "jellyfin"
+            Origin.EMBY -> "emby"
             else -> return false
         }
         val link = lumenPlayLink(kind, item.serverId, item.id, item.positionMs) ?: return false
