@@ -32,6 +32,8 @@ data class UiSettings(
     val hiddenWatchNext: Set<String> = emptySet(),
     /** Where Continue Watching cards open: [OPEN_IN_LUMENPLAY] (when installed) or [OPEN_IN_SERVER_APP]. */
     val openIn: String = OPEN_IN_LUMENPLAY,
+    /** Lead Home with recently added titles (badged "New"). */
+    val showNew: Boolean = true,
 )
 
 const val OPEN_IN_LUMENPLAY = "lumenplay"
@@ -68,6 +70,7 @@ object UiPrefs {
     private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
     private val LAST_GEO = stringPreferencesKey("last_geo")
     private val OPEN_IN = stringPreferencesKey("open_in")
+    private val SHOW_NEW = booleanPreferencesKey("show_new")
 
     fun uiSettingsFlow(context: Context): Flow<UiSettings> =
         context.uiPrefsDataStore.data.map { prefs ->
@@ -85,6 +88,7 @@ object UiPrefs {
                 navSoundLevel = prefs[NAV_SOUND_LEVEL] ?: "medium",
                 hiddenWatchNext = prefs[HIDDEN_WATCH_NEXT] ?: emptySet(),
                 openIn = prefs[OPEN_IN] ?: OPEN_IN_LUMENPLAY,
+                showNew = prefs[SHOW_NEW] ?: true,
             )
         }
 
@@ -108,6 +112,10 @@ object UiPrefs {
 
     suspend fun setNavSound(context: Context, value: Boolean) {
         context.uiPrefsDataStore.edit { it[NAV_SOUND] = value }
+    }
+
+    suspend fun setShowNew(context: Context, value: Boolean) {
+        context.uiPrefsDataStore.edit { it[SHOW_NEW] = value }
     }
 
     suspend fun setOpenIn(context: Context, value: String) {

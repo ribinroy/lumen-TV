@@ -94,6 +94,7 @@ object MediaRepository {
      * Plex and Watch Next concurrently. Failed sources contribute nothing.
      */
     suspend fun loadContinueWatching(context: Context): List<MediaItem> {
+        var newItems: List<MediaItem> = emptyList()
         if (com.ribin.lumentv.demo.DemoMode.active) return com.ribin.lumentv.demo.DemoMode.items()
         val config = SettingsStore.read(context)
 
@@ -101,19 +102,29 @@ object MediaRepository {
         // runs regardless — the rail can be populated by it alone (no Plex/Jellyfin).
         val (apiItems, watchNext) = coroutineScope {
             val jellyfin = async {
-                if (config.jellyfinReady()) {
+                if (config.jellyfinActive()) {
                     JellyfinClient.continueWatching(
                         config.jellyfinUrl, config.jellyfinUserId, config.jellyfinToken,
                     )
                 } else emptyList()
             }
             val plex = async {
-                if (config.plexReady()) {
+                if (config.plexActive()) {
                     PlexClient.onDeck(config.plexUrl, config.plexToken)
                 } else emptyList()
             }
             val wn = async { WatchNextClient.load(context) }
-            Pair(mergeAcrossServers(jellyfin.await() + plex.await()), wn.await())
+            val showNew = UiPrefs.read(context).showNew
+            val jfNew = async {
+                if (showNew && config.jellyfinActive()) JellyfinClient.recentlyAdded(config.jellyfinUrl, config.jellyfinUserId, config.jellyfinToken)
+                else emptyList()
+            }
+            val plexNew = async {
+                if (showNew && config.plexActive()) PlexClient.recentlyAdded(config.plexUrl, config.plexToken) else emptyList()
+            }
+            val cw = mergeAcrossServers(jellyfin.await() + plex.await())
+            newItems = newestFirst(jfNew.await() + plexNew.await(), cw)
+            Pair(cw, wn.await())
         }
 
         // De-dupe Watch Next against the API results by normalized title (case-
@@ -124,8 +135,27 @@ object MediaRepository {
 
         // API items first (richer metadata/art), then remaining Watch Next
         // (already sorted most-recently-engaged first), minus rows the user removed.
+        // New (recently added, not started) titles lead, then Continue Watching.
         val hidden = UiPrefs.read(context).hiddenWatchNext
-        return (apiItems + watchNextOnly).filter { it.hideKey !in hidden }
+        return (newItems + apiItems + watchNextOnly).filter { it.hideKey !in hidden }
+    }
+
+    private const val MAX_NEW = 6
+
+    /**
+     * Recently added titles: one card per show (its newest episode / season), the same title
+     * on both servers merged, nothing already in Continue Watching; newest first, at most
+     * [MAX_NEW].
+     */
+    private fun newestFirst(items: List<MediaItem>, continueWatching: List<MediaItem>): List<MediaItem> {
+        val cwTitles = continueWatching.mapTo(HashSet()) { it.title.normalizeTitle() }
+        val perShow = items
+            .sortedByDescending { it.addedAtMs }
+            .distinctBy { "${it.origin}|${it.title.normalizeTitle()}" }
+            .filter { it.title.normalizeTitle() !in cwTitles }
+        // merge copies of the same title on Plex + Jellyfin (newest added copy leads)
+        val merged = mergeAcrossServers(perShow.map { it.copy(lastPlayedMs = it.addedAtMs) })
+        return merged.sortedByDescending { it.addedAtMs }.take(MAX_NEW)
     }
 
     private fun String.normalizeTitle(): String = trim().lowercase()
@@ -183,6 +213,6 @@ object MediaRepository {
     suspend fun isConfigured(context: Context): Boolean {
         if (com.ribin.lumentv.demo.DemoMode.active) return true
         val c = SettingsStore.read(context)
-        return c.jellyfinReady() || c.plexReady()
+        return c.jellyfinActive() || c.plexActive()
     }
 }

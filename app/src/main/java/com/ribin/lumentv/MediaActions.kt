@@ -53,6 +53,8 @@ object MediaActions {
      * (and always for Watch Next) hide it locally. True if it's gone from the rail.
      */
     suspend fun remove(context: Context, item: MediaItem): Boolean {
+        // a New card isn't in anyone's Continue Watching: just hide it here
+        if (item.isNew) { item.allCopies.forEach { UiPrefs.hideWatchNext(context, it.hideKey) }; return true }
         item.alternatives.forEach { removeOne(context, it) }
         return removeOne(context, item)
     }

@@ -72,6 +72,10 @@ data class MediaItem(
     val lastPlayedMs: Long = 0L,
     /** The same title on the other server(s): kept behind this card (marks, actions, fallback). */
     val alternatives: List<MediaItem> = emptyList(),
+    /** Recently added and not started yet: shown first on Home with a "New" badge. */
+    val isNew: Boolean = false,
+    /** When it was added to its server (epoch ms; 0 = unknown). */
+    val addedAtMs: Long = 0L,
     /**
      * Key for hiding this row locally ("Remove from Continue Watching"). Includes the
      * progress, so resuming the title later (progress changes) brings it back.

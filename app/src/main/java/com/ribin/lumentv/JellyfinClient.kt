@@ -89,6 +89,39 @@ object JellyfinClient {
         }
     }
 
+    /**
+     * GET /Users/{userId}/Items/Latest → movies / episodes added in the last [days] days that
+     * haven't been played or started (empty on any failure).
+     */
+    suspend fun recentlyAdded(baseUrl: String, userId: String, token: String, days: Int = 14): List<MediaItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = baseUrl.trimUrl()
+            val url = "$base/Users/$userId/Items/Latest" +
+                "?Limit=40&IncludeItemTypes=Movie,Episode&GroupItems=false&EnableUserData=true" +
+                "&Fields=ProductionYear,SeriesName,ParentIndexNumber,IndexNumber,ProviderIds,DateCreated"
+            val req = Request.Builder().url(url)
+                .header("X-Emby-Token", token)
+                .header("Accept", "application/json")
+                .build()
+            val since = System.currentTimeMillis() - days * 86_400_000L
+            http.newCall(req).execute().use { resp ->
+                val text = resp.limitedBody()
+                if (!resp.isSuccessful) error("Latest failed: HTTP ${resp.code}")
+                val items = org.json.JSONArray(text)
+                (0 until items.length()).mapNotNull { i ->
+                    val obj = items.getJSONObject(i)
+                    val ud = obj.optJSONObject("UserData")
+                    val started = ud?.optBoolean("Played", false) == true || (ud?.optLong("PlaybackPositionTicks", 0L) ?: 0L) > 0L
+                    val added = obj.optString("DateCreated").let { d ->
+                        if (d.isBlank()) 0L else runCatching { java.time.Instant.parse(d).toEpochMilli() }.getOrDefault(0L)
+                    }
+                    if (started || added < since) return@mapNotNull null
+                    runCatching { parseItem(base, token, obj).copy(isNew = true, addedAtMs = added) }.getOrNull()
+                }
+            }
+        }.getOrElse { Log.w(TAG, "recentlyAdded failed", it); emptyList() }
+    }
+
     private fun parseItem(base: String, token: String, obj: JSONObject): MediaItem {
         val id = obj.getString("Id")
         val type = obj.optString("Type")

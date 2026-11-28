@@ -480,6 +480,7 @@ private fun Dashboard() {
                 notice = when {
                     !ok -> "Couldn't reach ${item.source} — try again"
                     action == CardAction.MARK_WATCHED -> "Marked “${item.title}” as watched"
+                    item.isNew -> "Hid “${item.title}” from Home"
                     else -> "Removed “${item.title}” from Continue Watching"
                 }
                 restoreAfterRefresh = true
@@ -900,12 +901,20 @@ private fun GridCard(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) { pkgs.forEach { SourceBadge(it, size = 11.dp) } }
         }
-        // just the name and a hairline progress
+        // recently added on a server: a small "New" tag, top-left
+        if (item.isNew) Box(
+            Modifier.align(Alignment.TopStart).padding(top = 9.dp, start = 9.dp)
+                .background(Color(0xE6FFFFFF), RoundedCornerShape(5.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        ) { Txt("NEW", Color(0xFF0A0E16), 8.5.sp, FontWeight.ExtraBold, maxLines = 1) }
+        // just the name and a hairline progress (none for a new, unstarted title)
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 13.dp, end = 13.dp, bottom = 11.dp)) {
             Txt(item.title, Color.White, if (height >= CARD_MID) 15.sp else 13.sp, FontWeight.Bold, maxLines = 1)
-            Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(0.16f))) {
-                Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(1.dp).background(Color.White))
+            if (!item.isNew) {
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(0.16f))) {
+                    Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(1.dp).background(Color.White))
+                }
             }
         }
         // focus rim: clean bright border (zoom + rim + the room's ambient glow mark focus)
@@ -975,7 +984,7 @@ private fun BoxScope.CardMenu(item: MediaItem, onAction: (MediaItem, CardAction)
         add(CardAction.PLAY to if (item.progress > 0.01f) "Resume" else "Play")
         if (canOpenApp) add(CardAction.OPEN_APP to "Open in ${item.source}")
         if (MediaActions.canMarkWatched(item)) add(CardAction.MARK_WATCHED to "Mark as watched")
-        add(CardAction.REMOVE to "Remove from Continue Watching")
+        add(CardAction.REMOVE to if (item.isNew) "Hide from Home" else "Remove from Continue Watching")
     }
     // one requester per row: Up/Down are moved by hand so focus can never fall through to
     // the rail cards behind the sheet (2-D focus search would happily pick them).

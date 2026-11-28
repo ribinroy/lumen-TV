@@ -220,6 +220,11 @@ private fun SettingsScreen() {
                                 }
                             } }
                             item {
+                                ToggleRow("New on your servers", "Recently added titles first on Home, marked New", settings.showNew) {
+                                    scope.launch { UiPrefs.setShowNew(context, it) }
+                                }
+                            }
+                            item {
                                 ToggleRow("Show weather", "Weather and the hourly forecast at the top of Home", settings.showWeather) {
                                     scope.launch { UiPrefs.setShowWeather(context, it) }
                                 }
@@ -567,8 +572,8 @@ internal fun serversSummary(c: LumenConfig?): String {
     if (c == null) return "…"
     if (com.ribin.lumentv.demo.DemoMode.active) return com.ribin.lumentv.demo.DemoMode.SERVERS_SUMMARY
     val parts = listOfNotNull(
-        if (c.plexReady()) "Plex" + (if (c.plexState() == LocalServer.LINKED) " (via LumenPlay)" else "") else null,
-        if (c.jellyfinReady()) "Jellyfin" + (if (c.jellyfinState() == LocalServer.LINKED) " (via LumenPlay)" else "") else null,
+        if (c.plexReady()) "Plex" + (if (c.plexState() == LocalServer.LINKED) " (via LumenPlay)" else "") + (if (c.plexPaused) " (off)" else "") else null,
+        if (c.jellyfinReady()) "Jellyfin" + (if (c.jellyfinState() == LocalServer.LINKED) " (via LumenPlay)" else "") + (if (c.jellyfinPaused) " (off)" else "") else null,
     )
     return if (parts.isEmpty()) "Connect Plex and Jellyfin for Continue Watching" else "Connected: " + parts.joinToString(" · ")
 }
@@ -603,6 +608,7 @@ private fun MediaServerRows() {
             CardRow(onClick = {
                 if (!demo) scope.launch {
                     linkMsg = "Checking LumenPlay…"
+                    SettingsStore.clearRemoved(context) // an explicit Sync brings removed servers back
                     val changed = LumenPlayLink.sync(context, refreshLinked = true)
                     config = SettingsStore.read(context)
                     linkMsg = if (changed) "Imported servers from LumenPlay" else "Up to date"

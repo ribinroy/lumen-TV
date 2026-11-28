@@ -50,6 +50,41 @@ object PlexClient {
     }
 
     /**
+     * GET /library/recentlyAdded → titles added in the last [days] days that nobody has
+     * started (empty on any failure). Episodes and seasons collapse to one card per show.
+     */
+    suspend fun recentlyAdded(baseUrl: String, token: String, days: Int = 14): List<MediaItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = baseUrl.trimUrl()
+            val req = Request.Builder()
+                .url("$base/library/recentlyAdded?includeGuids=1")
+                .header("Accept", "application/json")
+                // paging as headers (as LumenPlay does): X-Plex-* query params made Plex answer 401
+                .header("X-Plex-Container-Start", "0")
+                .header("X-Plex-Container-Size", "40")
+                .header("X-Plex-Token", token)
+                .build()
+            val machineId = machineId(base, token)
+            val since = System.currentTimeMillis() - days * 86_400_000L
+            http.newCall(req).execute().use { resp ->
+                val text = resp.limitedBody()
+                if (!resp.isSuccessful) error("recentlyAdded failed: HTTP ${resp.code}")
+                val metadata = JSONObject(text).optJSONObject("MediaContainer")?.optJSONArray("Metadata") ?: return@use emptyList()
+                (0 until metadata.length()).mapNotNull { i ->
+                    val obj = metadata.getJSONObject(i)
+                    val type = obj.optString("type")
+                    if (type != "movie" && type != "episode" && type != "season") return@mapNotNull null
+                    val added = obj.optLong("addedAt", 0L) * 1000L
+                    val started = obj.optInt("viewCount", 0) > 0 || obj.optLong("viewOffset", 0L) > 0L ||
+                        (type == "season" && obj.optInt("viewedLeafCount", 0) > 0)
+                    if (added < since || started) return@mapNotNull null
+                    runCatching { parseItem(base, token, machineId, obj).copy(isNew = true, addedAtMs = added) }.getOrNull()
+                }
+            }
+        }.getOrElse { Log.w(TAG, "recentlyAdded failed", it); emptyList() }
+    }
+
+    /**
      * Server machineIdentifier (for building app.plex.tv deep links), cached per
      * (base, token) so it is fetched once rather than on every onDeck() refresh.
      */
@@ -96,9 +131,14 @@ object PlexClient {
         // detail. So: title = series (grandparentTitle), subtitle = "{episode} · S{s}E{e}".
         // Movies keep title = movie title, subtitle = type ("movie").
         val isEpisode = obj.optString("type") == "episode"
+        val isSeason = obj.optString("type") == "season"
         val title: String
         val subtitle: String
-        if (isEpisode) {
+        if (isSeason) {
+            // recently added seasons: the card shows the show, the detail "Season 2"
+            title = obj.optString("parentTitle").ifBlank { obj.optString("title") }
+            subtitle = obj.optString("title").ifBlank { "Season" }
+        } else if (isEpisode) {
             val episodeTitle = obj.optString("title")
             val season = obj.optInt("parentIndex", -1)
             val episode = obj.optInt("index", -1)
@@ -128,7 +168,8 @@ object PlexClient {
         val thumb = obj.optString("thumb")
         val posterUrl = posterUrl(base, thumb)
         // wide art for the focused (expanded) card: the show's fanart for an episode
-        val art = (if (isEpisode) obj.optString("grandparentArt") else "").ifBlank { obj.optString("art") }
+        val art = (if (isEpisode) obj.optString("grandparentArt") else if (isSeason) obj.optString("parentArt") else "")
+            .ifBlank { obj.optString("art") }
         val backdropUrl = posterUrl(base, art, 960, 540)
 
         // Deep link the Plex Android TV app actually handles (verified on the stick against
@@ -153,7 +194,7 @@ object PlexClient {
             source = "Plex",
             launchPackage = "com.plexapp.android",
             deepLink = deepLink,
-            isEpisode = isEpisode,
+            isEpisode = isEpisode || isSeason,
             posterHeaders = if (posterUrl != null || backdropUrl != null) mapOf("X-Plex-Token" to token) else emptyMap(),
             origin = Origin.PLEX,
             serverId = machineId,
