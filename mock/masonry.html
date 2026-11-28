@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>LumenTV — Masonry Mock</title>
+<!-- 960x540 dp canvas rendered at 2x (1920x1080). All px values below = 2 x dp. -->
+<style>
+  *{ margin:0; padding:0; box-sizing:border-box;
+     font-family:-apple-system,"SF Pro Display","SF Pro Text","Helvetica Neue",Inter,sans-serif;
+     -webkit-font-smoothing:antialiased; }
+  html,body{ width:1920px; height:1080px; overflow:hidden; background:#05070D; color:#fff; }
+  .stage{ position:relative; width:1920px; height:1080px; overflow:hidden; }
+  .amb{ position:absolute; inset:0; pointer-events:none; }
+  .blob{ position:absolute; border-radius:50%; filter:blur(130px); }
+  .b1{ width:1100px; height:1100px; left:-8%; top:-20%; opacity:.30; background:radial-gradient(circle,#c0603a,transparent 66%); }
+  .b2{ width:900px; height:900px; right:-6%; top:10%; opacity:.22; background:radial-gradient(circle,#2f6fb0,transparent 66%); }
+
+  /* header: logo 26dp @ (36,22); status right */
+  .logo{ position:absolute; left:54px; top:44px; width:52px; height:52px; z-index:6; }
+  .status{ position:absolute; right:72px; top:48px; z-index:6; font-size:30px; font-weight:500; color:#EEF1F6;
+           text-shadow:0 2px 20px rgba(0,0,0,.85); display:flex; gap:20px; align-items:center; }
+  .heading{ position:absolute; left:104px; top:132px; z-index:5; font-size:22px; font-weight:700;
+            letter-spacing:3px; color:#8FB9FF; text-transform:uppercase; }
+
+  /* masonry: 3 columns, 52dp side margins, 16dp gaps -> 274.7dp columns */
+  .grid{ position:absolute; inset:0; padding:128px 80px 0 140px; display:flex; gap:32px; z-index:4;
+         -webkit-mask-image:linear-gradient(180deg,#000 0,#000 964px,transparent 1064px); }
+  .col{ flex:1; display:flex; flex-direction:column; gap:32px; }
+
+  .card{ position:relative; border-radius:28px; overflow:hidden; flex:none;
+         box-shadow:0 20px 50px rgba(0,0,0,.45); }
+  .card .art{ position:absolute; inset:0; }
+  .card .scrim{ position:absolute; inset:0;
+         background:linear-gradient(180deg,rgba(0,0,0,0) 50%,rgba(0,0,0,.45) 75%,rgba(0,0,0,.85) 100%); }
+  .card .src{ position:absolute; top:22px; left:24px; display:flex; gap:10px; align-items:center;
+         font-size:18px; font-weight:800; letter-spacing:2.5px; color:rgba(255,255,255,.85); }
+  .badge{ width:30px; height:30px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+          font-size:17px; font-weight:900; color:#fff; box-shadow:0 2px 8px rgba(0,0,0,.5); }
+  .bp{ background:linear-gradient(135deg,#e5a00d,#b8790a); }
+  .bj{ background:linear-gradient(135deg,#ab5dff,#7a24d6); }
+  .card .body{ position:absolute; left:26px; right:26px; bottom:22px; }
+  .card h2{ font-size:30px; font-weight:700; letter-spacing:-.3px; line-height:1.15; }
+  .card.small h2{ font-size:26px; }
+  .card .meta{ margin-top:10px; font-size:22px; font-weight:500; color:#C9D0DB; }
+  .card .desc{ margin-top:14px; font-size:21px; line-height:1.4; color:#AEB6C4; max-width:92%;
+         display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .card .prog{ margin-top:12px; display:flex; align-items:center; gap:16px; font-size:19px; font-weight:600; color:#AEB6C4; }
+  .card .bar{ flex:1; height:2px; border-radius:1px; background:rgba(255,255,255,.16); }
+  .card .bar i{ display:block; height:100%; border-radius:3px; background:#fff; }
+
+  /* focus: 1.04 zoom, white rim, soft glow; details expand (desc shows only on focus) */
+  .card .desc{ display:none; }
+  .card.sel{ transform:scale(1.04); z-index:2;
+         box-shadow:0 0 0 3px rgba(255,255,255,.95), 0 30px 70px rgba(0,0,0,.6), 0 0 60px 6px rgba(230,140,90,.35); }
+  .card.sel .desc{ display:-webkit-box; }
+  .card.sel .src{ color:#fff; }
+
+  .t-tall{ height:500px; } .t-mid{ height:400px; } .t-small{ height:300px; }
+
+
+  /* ---- left nav: collapsed = just small icons, grouped, no background;
+          focused = a big glass panel of app cards overlaying the masonry ---- */
+  .rail{ position:absolute; left:36px; top:50%; transform:translateY(-50%); width:56px; z-index:7;
+         display:flex; flex-direction:column; align-items:center; gap:14px; }
+  .rail .it{ display:flex; align-items:center; gap:24px; }
+  .rail .ic{ width:36px; height:36px; border-radius:10px; flex:none; display:flex; align-items:center; justify-content:center;
+         font-size:17px; font-weight:800; color:#fff; opacity:.72; box-shadow:0 4px 12px rgba(0,0,0,.45); }
+  .rail .util{ background:rgba(255,255,255,.14); font-weight:500; }
+  .rail .lb, .rail .brand{ display:none; }
+  .rail .sep{ width:18px; height:2px; border-radius:1px; background:rgba(255,255,255,.16); margin:2px 0; }
+  .dim{ position:absolute; inset:0; z-index:6; pointer-events:none; }
+
+  /* open panel: dark liquid glass — see-through, blurred + saturated backdrop, specular
+     top edge and inner sheen; items are glass chips, the selected one a brighter lens. */
+  .open .rail{ left:28px; top:28px; bottom:28px; transform:none; width:640px; gap:12px; align-items:stretch;
+         padding:34px 26px; border-radius:48px; overflow:hidden;
+         background:linear-gradient(160deg,rgba(255,255,255,.075) 0%,rgba(255,255,255,.02) 38%,rgba(8,10,18,.55) 100%);
+         border:1px solid rgba(255,255,255,.14);
+         backdrop-filter:blur(48px) saturate(1.8) brightness(.62); -webkit-backdrop-filter:blur(48px) saturate(1.8) brightness(.62);
+         box-shadow:0 40px 110px rgba(0,0,0,.75),
+                    inset 0 1.5px 0 rgba(255,255,255,.30),     /* specular top edge */
+                    inset 0 -1px 0 rgba(255,255,255,.06),
+                    inset 0 0 60px rgba(140,170,255,.05); }
+  .open .rail::before{ content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+         background:radial-gradient(120% 40% at 20% 0%,rgba(255,255,255,.12),transparent 60%),
+                    radial-gradient(80% 30% at 90% 100%,rgba(120,150,255,.08),transparent 70%); }
+  .open .rail .brand{ display:flex; align-items:center; gap:18px; padding:0 10px 14px; font-size:30px; font-weight:800; position:relative; }
+  .open .rail .brand img{ width:44px; height:44px; }
+  .open .rail .it{ position:relative; height:100px; padding:0 22px; border-radius:28px;
+         background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
+         border:1px solid rgba(255,255,255,.05);
+         box-shadow:inset 0 1px 0 rgba(255,255,255,.07); }
+  .open .rail .ic{ width:66px; height:66px; border-radius:18px; font-size:30px; opacity:.92;
+         box-shadow:0 6px 16px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.25); }
+  .open .rail .lb{ display:block; font-size:30px; font-weight:600; color:rgba(230,234,242,.72); white-space:nowrap; }
+  .open .rail .it.sel{ transform:scale(1.04);
+         background:linear-gradient(180deg,rgba(255,255,255,.20) 0%,rgba(255,255,255,.07) 55%,rgba(255,255,255,.10) 100%);
+         border:1px solid rgba(255,255,255,.34);
+         box-shadow:0 18px 44px rgba(0,0,0,.55),
+                    0 0 40px rgba(229,160,13,.18),               /* ambient tint from the app */
+                    inset 0 1.5px 0 rgba(255,255,255,.55),
+                    inset 0 -8px 20px rgba(255,255,255,.04); }
+  .open .rail .it.sel::after{ content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+         background:linear-gradient(115deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,0) 32%); }
+  .open .rail .it.sel .lb{ color:#fff; font-weight:700; }
+  .open .rail .it.sel .ic{ opacity:1; }
+  .open .rail .sep{ display:none; }
+  .open .rail .utils{ display:flex; gap:14px; margin-top:auto; }
+  .open .rail .utils .it{ flex:1; }
+  .rail .utils{ display:contents; }
+  .open .dim{ background:linear-gradient(90deg,rgba(5,7,13,.75) 0%,rgba(5,7,13,.45) 60%,rgba(5,7,13,.25) 100%); }
+  .open .logo{ opacity:0; }
+  .open .card.sel{ transform:none; box-shadow:0 20px 50px rgba(0,0,0,.45); }
+  .open .card.sel .desc{ display:none; }
+  /* source mark: only on the highlighted card, tiny, top-right */
+  .card .src{ position:absolute; top:18px; right:18px; left:auto; display:none; gap:6px; }
+  .card.sel .src{ display:flex; }
+  .card .src .badge{ width:22px; height:22px; border-radius:6px; font-size:12px; box-shadow:0 2px 6px rgba(0,0,0,.5); }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="amb"><div class="blob b1"></div><div class="blob b2"></div></div>
+  <img class="logo" src="ribin-icon.png" alt="">
+  <div class="status">20:14 · 6°C <span style="font-size:26px">◠</span></div>
+
+  <div class="grid">
+    <!-- column 1: tall, small -->
+    <div class="col">
+      <div class="card t-tall sel">
+        <div class="art" style="background:
+          radial-gradient(60% 50% at 70% 30%, rgba(255,190,120,.85), transparent 70%),
+          radial-gradient(80% 60% at 20% 80%, #5a1f2a, transparent 70%),
+          linear-gradient(160deg,#b4572e,#3a1020 70%,#12060c)"></div>
+        <div class="scrim"></div>
+        <div class="src"><span class="badge bp">P</span></div>
+        <div class="body">
+          <h2>The Long Ember</h2>
+          <div class="prog"><div class="bar"><i style="width:42%"></i></div></div>
+        </div>
+      </div>
+      <div class="card t-small small">
+        <div class="art" style="background:
+          radial-gradient(50% 60% at 30% 30%, #3d8f8a, transparent 70%),
+          linear-gradient(200deg,#16444f,#0b1a24 70%)"></div>
+        <div class="scrim"></div>
+        <div class="body">
+          <h2>Tidewater</h2>
+          <div class="prog"><div class="bar"><i style="width:68%"></i></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- column 2: small, tall -->
+    <div class="col">
+      <div class="card t-small small">
+        <div class="art" style="background:
+          radial-gradient(55% 60% at 75% 35%, #f0c050, transparent 65%),
+          linear-gradient(140deg,#6a4a12,#1d1606 75%)"></div>
+        <div class="scrim"></div>
+        <div class="body">
+          <h2>Golden Hour Club</h2>
+          <div class="prog"><div class="bar"><i style="width:20%"></i></div></div>
+        </div>
+      </div>
+      <div class="card t-tall">
+        <div class="art" style="background:
+          radial-gradient(45% 40% at 50% 30%, #8fb0ff, transparent 70%),
+          radial-gradient(70% 60% at 80% 90%, #2a1c5c, transparent 70%),
+          linear-gradient(180deg,#203a78,#0b0f26 80%)"></div>
+        <div class="scrim"></div>
+        <div class="body">
+          <h2>Orbit of Glass</h2>
+          <div class="prog"><div class="bar"><i style="width:55%"></i></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- column 3: mid, mid -->
+    <div class="col">
+      <div class="card t-mid">
+        <div class="art" style="background:
+          radial-gradient(50% 50% at 25% 35%, #5fae6a, transparent 70%),
+          linear-gradient(150deg,#234d2c,#0a160d 75%)"></div>
+        <div class="scrim"></div>
+        <div class="body">
+          <h2>Moss &amp; Stone</h2>
+          <div class="prog"><div class="bar"><i style="width:80%"></i></div></div>
+        </div>
+      </div>
+      <div class="card t-mid">
+        <div class="art" style="background:
+          radial-gradient(50% 50% at 70% 40%, #d86a8a, transparent 70%),
+          linear-gradient(170deg,#5a2240,#170812 75%)"></div>
+        <div class="scrim"></div>
+        <div class="body">
+          <h2>Night Market</h2>
+          <div class="prog"><div class="bar"><i style="width:10%"></i></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dim"></div>
+  <div class="rail">
+    <div class="brand"><img src="ribin-icon.png" alt="">LumenTV</div>
+    <div class="it"><div class="ic" style="background:#fff;color:#f00">▶</div><div class="lb">YouTube</div></div>
+    <div class="it sel"><div class="ic" style="background:linear-gradient(135deg,#e5a00d,#b8790a)">P</div><div class="lb">Plex</div></div>
+    <div class="it"><div class="ic" style="background:linear-gradient(135deg,#ab5dff,#7a24d6)">J</div><div class="lb">Jellyfin</div></div>
+    <div class="it"><div class="ic" style="background:linear-gradient(135deg,#00b3ff,#005bea)">w</div><div class="lb">waipu.tv</div></div>
+    <div class="it"><div class="ic" style="background:#e50914">N</div><div class="lb">Netflix</div></div>
+    <div class="it"><div class="ic" style="background:linear-gradient(135deg,#1b2a4a,#3a5a9a)">L</div><div class="lb">LumenPlay</div></div>
+    <div class="sep"></div>
+    <div class="utils">
+      <div class="it"><div class="ic util">▦</div><div class="lb">All apps</div></div>
+      <div class="it"><div class="ic util">⚙</div><div class="lb">Settings</div></div>
+    </div>
+  </div>
+</div>
+<script>if(location.hash==='#open')document.querySelector('.stage').classList.add('open');</script>
+</body>
+</html>

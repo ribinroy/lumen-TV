@@ -70,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.PaddingValues
@@ -407,10 +409,6 @@ private fun Dashboard() {
     }
 
     var ambient by remember { mutableStateOf(DEFAULT_AMBIENT) }
-    var heroItem by remember { mutableStateOf<MediaItem?>(null) }
-    var heroIndex by remember { mutableStateOf(0) }
-    var slideDir by remember { mutableStateOf(1) } // 1 = moved right, -1 = moved left
-    val hero = heroItem ?: media.firstOrNull()
     val firstPoster = remember { FocusRequester() }
     val navSound = rememberNavSound(ui.navSound, navSoundVolume(ui.navSoundLevel)) // shared chime for carousel + dock moves
     // Focus the rail's first item when the content kind changes (empty connect-card <-> posters),
@@ -543,46 +541,36 @@ private fun Dashboard() {
             )
         }
 
-        // details row on top, full-width carousel below it — the block sits just above
-        // the dock and grows upward, so the carousel spans the full width from the left.
-        // Anchored from the TOP at a fixed offset below the header (logo / clock), so the
-        // title can never ride up into it regardless of title length or content height.
-        Column(
-            Modifier.align(Alignment.TopStart).fillMaxWidth().padding(top = 100.dp),
-        ) {
-            Feature(hero, slideDir, configured,
-                Modifier.fillMaxWidth().height(110.dp).padding(start = 52.dp, end = 44.dp))
-            if (media.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Rail(
-                    media, firstPoster, cardFocus, Modifier.fillMaxWidth(),
-                    onLongPress = { menuItem = it },
-                    onFocusItem = { index, item ->
-                        railFocused = true
-                        slideDir = if (index >= heroIndex) 1 else -1
-                        heroIndex = index
-                        heroItem = item
-                    },
-                    onAmbient = { ambient = it },
-                    onMove = navSound,
-                )
-            }
+        // Masonry grid of big cards (max 3 per row). The layer spans the whole screen so a
+        // focused card's glow is never clipped; cards fade out at the top and bottom edges.
+        if (media.isNotEmpty()) {
+            MasonryGrid(
+                media, firstPoster, cardFocus,
+                Modifier.align(Alignment.TopStart).fillMaxSize(),
+                onLongPress = { menuItem = it },
+                onFocusItem = { railFocused = true },
+                onAmbient = { ambient = it },
+                onMove = navSound,
+            )
+        } else {
+            EmptyState(configured, Modifier.align(Alignment.TopStart).padding(start = 70.dp, top = 150.dp))
         }
 
         notice?.let {
             Txt(
                 it, Color(0xFFBFD0EA), 12.sp, FontWeight.Medium,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
             )
         }
         if (editMode) {
             Txt(
-                "Editing dock   ·   ◀ ▶ reorder    OK hide    Back done",
+                "Editing apps   ·   ▲ ▼ reorder    OK hide    Back done",
                 Color(0xFFBFD0EA), 12.sp, FontWeight.Medium,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
             )
         }
-        Dock(
+        // Left navigation: small bare icons; focusing one opens the glass panel over the grid.
+        SideNav(
             apps = visibleApps,
             editMode = editMode,
             onFocusColor = { ambient = it; railFocused = false },
@@ -593,7 +581,10 @@ private fun Dashboard() {
             onExitEdit = { editMode = false },
             onOpenSettings = openSettings,
             onNav = { railFocused = false; navSound() },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
+            // Right / Back leave the panel to the card the user came from (or the first one)
+            onLeave = {
+                if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() }
+            },
         )
         menuItem?.let { CardMenu(it, onAction = onMenuAction, onDismiss = closeMenu) }
       }
@@ -658,7 +649,7 @@ private fun BoxScope.LogoIntro(onRisen: () -> Unit, onDone: () -> Unit) {
 }
 
 @Composable
-private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modifier: Modifier = Modifier) {
+private fun EmptyState(configured: Boolean, modifier: Modifier = Modifier) {
     // re-evaluate on each :00 / :30 so the greeting flips without a restart
     var greet by remember { mutableStateOf(greeting()) }
     LaunchedEffect(Unit) {
@@ -667,44 +658,13 @@ private fun Feature(item: MediaItem?, direction: Int, configured: Boolean, modif
             delay(msUntilNextHalfHour())
         }
     }
-    AnimatedContent(
-        targetState = item,
-        modifier = modifier,
-        contentAlignment = Alignment.CenterStart,
-        contentKey = { it?.id },
-        transitionSpec = {
-            // direction >= 0 (moved right): new rises from below, old lifts to top.
-            // direction < 0 (moved left): flipped — new drops from above, old sinks down.
-            val d = if (direction >= 0) 1 else -1
-            (slideInVertically(tween(230)) { h -> d * h / 2 } + fadeIn(tween(190))) togetherWith
-                (slideOutVertically(tween(170)) { h -> -d * h / 2 } + fadeOut(tween(130))) using
-                SizeTransform(clip = false)
-        },
-        label = "hero",
-    ) { state ->
-        Column {
-            if (state != null) {
-                Txt(state.source.uppercase(), Color(0xFF8FB9FF), 10.sp, FontWeight.Bold)
-                Spacer(Modifier.height(5.dp))
-                Txt(state.title, Color.White, 32.sp, FontWeight.ExtraBold, maxLines = 1)
-                Spacer(Modifier.height(8.dp))
-                Txt(state.detailsLine, Color(0xFFAEB6C4), 13.sp, FontWeight.Medium)
-                Spacer(Modifier.height(14.dp))
-                Box(Modifier.width(150.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(0.18f))) {
-                    Box(
-                        Modifier.fillMaxWidth(state.progress.coerceIn(0f, 1f)).height(4.dp).clip(RoundedCornerShape(2.dp))
-                            .background(Brush.horizontalGradient(listOf(Color(0xFFCFE0FF), Color(0xFF7FA6FF)))),
-                    )
-                }
-            } else {
-                Txt(greet, Color.White, 40.sp, FontWeight.ExtraBold)
-                Spacer(Modifier.height(10.dp))
-                // configured but nothing came back -> likely offline / server asleep (#9)
-                val hint = if (configured) "Can't reach your library — retrying…"
-                    else "Connect Plex or Jellyfin in Settings"
-                Txt(hint, Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
-            }
-        }
+    Column(modifier) {
+        Txt(greet, Color.White, 40.sp, FontWeight.ExtraBold)
+        Spacer(Modifier.height(10.dp))
+        // configured but nothing came back -> likely offline / server asleep (#9)
+        val hint = if (configured) "Can't reach your library — retrying…"
+            else "Connect Plex or Jellyfin in Settings"
+        Txt(hint, Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
     }
 }
 
@@ -737,165 +697,205 @@ private fun rememberNavSound(enabled: Boolean, volume: Float): () -> Unit {
     }
 }
 
+// ---- Masonry grid geometry (dp on the 960x540 canvas) ----
+// The grid layer covers the whole screen (so a focused card's glow is never clipped);
+// the cards sit inside it via padding and fade out under the header and at the bottom edge.
+private val GRID_LEFT = 70.dp         // clear of the closed side nav
+private val GRID_RIGHT = 40.dp
+private val GRID_GAP = 16.dp          // between columns and between cards
+private val GRID_PAD_TOP = 64.dp      // first row starts under the logo / clock
+private val GRID_TOP_FADE_FROM = 30.dp
+private val GRID_TOP_FADE_TO = 54.dp
+private val GRID_FADE_START = 482.dp  // cards begin to fade here...
+private val GRID_FADE_END = 532.dp    // ...and are gone at the bottom edge
+private val CARD_TALL = 250.dp
+private val CARD_MID = 200.dp
+private val CARD_SMALL = 150.dp
+private const val GRID_COLS = 3
+
+/**
+ * Card heights per column, repeating every two rows, so neighbouring columns are staggered
+ * (tall/small, small/tall, mid/mid) while every column totals the same height per two rows.
+ */
+private fun cardHeight(col: Int, row: Int) = when (col) {
+    0 -> if (row % 2 == 0) CARD_TALL else CARD_SMALL
+    1 -> if (row % 2 == 0) CARD_SMALL else CARD_TALL
+    else -> CARD_MID
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Rail(items: List<MediaItem>, firstFocus: FocusRequester, currentFocus: FocusRequester, modifier: Modifier = Modifier, onLongPress: (MediaItem) -> Unit, onFocusItem: (Int, MediaItem) -> Unit, onAmbient: (Color) -> Unit, onMove: () -> Unit) {
-    val listState = rememberLazyListState()
+private fun MasonryGrid(
+    items: List<MediaItem>, firstFocus: FocusRequester, currentFocus: FocusRequester, modifier: Modifier = Modifier,
+    onLongPress: (MediaItem) -> Unit, onFocusItem: (Int) -> Unit, onAmbient: (Color) -> Unit, onMove: () -> Unit,
+) {
     var focusedIndex by remember { mutableStateOf(0) }
     var armed by remember { mutableStateOf(false) } // no chime on the very first focus
-    // Anchor the focused card to the LEFT edge: scrolling it to the start slides cards
-    // on its left off (they dissolve under the left fade, toward the title side). Because
-    // LazyRow clamps at the end, the highlight only drifts right once fully scrolled.
-    LaunchedEffect(focusedIndex) {
-        // chime FIRST (instantly, in sync with the key press), then run the scroll animation —
-        // playing after the scroll made it late and fall outside the user-move window.
-        if (armed) onMove() else armed = true
-        runCatching { listState.animateScrollToItem(focusedIndex) }
-    }
-    Box(modifier.fillMaxWidth()) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            // focused card rests at 40dp (clear of the fade); the card to its left ends
-            // well inside the 40dp fade so it dissolves rather than showing a hard sliver.
-            contentPadding = PaddingValues(start = 52.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
-        ) {
-            itemsIndexed(items) { i, item ->
-                // currentFocus tracks the focused card (clamped if the list shrank) so focus
-                // can be restored there after the options menu / a refresh.
-                val isCurrent = i == focusedIndex.coerceAtMost(items.lastIndex)
-                PosterCard(
-                    item,
-                    Modifier
-                        .then(if (i == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                        .then(if (isCurrent) Modifier.focusRequester(currentFocus) else Modifier),
-                    onFocus = { focused -> focusedIndex = i; onFocusItem(i, focused) },
-                    onAmbient = onAmbient,
-                    onLongPress = { onLongPress(item) },
-                )
+    LaunchedEffect(focusedIndex) { if (armed) onMove() else armed = true }
+    val density = LocalDensity.current
+    // Focus scrolling: keep the focused card fully clear of both fades, moving no more than needed.
+    val spec = remember(density) {
+        val top = with(density) { (GRID_TOP_FADE_TO + 4.dp).toPx() }
+        val clearBottom = with(density) { (GRID_FADE_START - 6.dp).toPx() }
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val bottom = minOf(containerSize, clearBottom)
+                return when {
+                    offset < top -> offset - top
+                    offset + size > bottom -> minOf(offset + size - bottom, offset - top)
+                    else -> 0f
+                }
             }
         }
-        // left-edge gradient: cards scrolling off the left fade out. matchParentSize so it
-        // never inflates the rail's height; the gradient is confined to the first 40dp.
-        // opaque over the strip where the previous card's edge sits (<~36dp), clearing
-        // just before the zoomed focused card's edge (~40dp).
-        val fadePx = with(LocalDensity.current) { 42.dp.toPx() }
-        Box(Modifier.matchParentSize().background(
-            Brush.horizontalGradient(
-                0f to Color(0xFF05070D), 0.72f to Color(0xF205070D), 1f to Color(0x0005070D),
-                startX = 0f, endX = fadePx,
-            ),
-        ))
+    }
+    val fadeStart = with(density) { GRID_FADE_START.toPx() }
+    val fadeEnd = with(density) { GRID_FADE_END.toPx() }
+    val topFadeFrom = with(density) { GRID_TOP_FADE_FROM.toPx() }
+    val topFadeTo = with(density) { GRID_TOP_FADE_TO.toPx() }
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec,
+    ) {
+        Row(
+            modifier
+                // fade cards out under the header and at the bottom edge
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent, topFadeFrom / size.height to Color.Transparent,
+                            topFadeTo / size.height to Color.Black,
+                            fadeStart / size.height to Color.Black, fadeEnd / size.height to Color.Transparent,
+                        ),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                }
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(start = GRID_LEFT, end = GRID_RIGHT, top = GRID_PAD_TOP, bottom = 70.dp),
+            horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
+        ) {
+            for (col in 0 until GRID_COLS) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+                    var row = 0
+                    var i = col
+                    while (i < items.size) {
+                        val index = i
+                        val item = items[index]
+                        val isCurrent = index == focusedIndex.coerceAtMost(items.lastIndex)
+                        androidx.compose.runtime.key(item.id) {
+                            GridCard(
+                                item, cardHeight(col, row),
+                                Modifier
+                                    .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                                    .then(if (isCurrent) Modifier.focusRequester(currentFocus) else Modifier),
+                                onFocus = { focusedIndex = index; onFocusItem(index) },
+                                onAmbient = onAmbient,
+                                onLongPress = { onLongPress(item) },
+                            )
+                        }
+                        row++
+                        i += GRID_COLS
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun PosterCard(item: MediaItem, modifier: Modifier = Modifier, onFocus: (MediaItem) -> Unit, onAmbient: (Color) -> Unit, onLongPress: () -> Unit) {
+private fun GridCard(
+    item: MediaItem, height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier,
+    onFocus: () -> Unit, onAmbient: (Color) -> Unit, onLongPress: () -> Unit,
+) {
     val ctx = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    // per-poster ambient colour: starts from the item's hint, upgraded to the
-    // poster's dominant colour once artwork loads (#2).
+    // ambient colour: the item's hint, upgraded to the artwork's dominant colour once loaded
     var cardColor by remember(item.id) { mutableStateOf(item.color) }
     val paletteScope = rememberCoroutineScope()
     var downAt by remember { mutableStateOf(-1L) }
-    // drive the dashboard ambient from this card while it's focused (on focus, and
-    // again once the dominant colour has been extracted from the poster).
     LaunchedEffect(focused, cardColor) { if (focused) onAmbient(cardColor) }
-    val shape = RoundedCornerShape(12.dp)
-    // Fixed height so the rail aligns; WIDTH follows the artwork aspect ratio, so
-    // landscape art (Watch Next 16:9 thumbs) gets a landscape card and posters stay
-    // portrait. Animated so it settles smoothly if the loaded image differs from the hint.
-    var cardAspect by remember(item.id) { mutableStateOf(item.aspectRatio) }
-    val cardW by animateDpAsState(
-        (150.dp * cardAspect).coerceIn(84.dp, 238.dp),
-        spring(dampingRatio = 0.85f, stiffness = 500f), label = "cardW",
-    )
-    // snappy spring for the zoom; short tween for the focus rim fade
-    val scale by animateFloatAsState(if (focused) 1.1f else 1f, spring(dampingRatio = 0.7f, stiffness = 1100f), label = "scale")
-    val fa by animateFloatAsState(if (focused) 1f else 0f, tween(120), label = "rim")
+    val shape = RoundedCornerShape(14.dp)
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, spring(dampingRatio = 0.75f, stiffness = 900f), label = "scale")
+    val fa by animateFloatAsState(if (focused) 1f else 0f, tween(140), label = "rim")
     Box(
         modifier
-            .width(cardW).height(150.dp)
-            .scale(scale)
-            .onFocusChanged { if (it.isFocused) { focused = true; onFocus(item) } else focused = false }
-            // Short OK = play; hold OK >= 450 ms = options menu. Timed by hand (like the dock's
-            // AppTile) because combinedClickable's long-press gets hijacked by the system here.
+            .fillMaxWidth().height(height)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .onFocusChanged { if (it.isFocused) { focused = true; onFocus() } else focused = false }
+            // Short OK = play; hold OK >= 450 ms = options menu (timed by hand, see handleSelectKey)
             .onKeyEvent { e -> handleSelectKey(e.nativeKeyEvent, downAt, { downAt = it }, onClick = { launchMedia(ctx, item) }, onLongPress = onLongPress) }
             .focusable()
+            // focused: a soft glow in the artwork's colour spreading around the card
+            .shadow(
+                if (focused) 26.dp else 8.dp, shape, clip = false,
+                spotColor = if (focused) cardColor else Color.Black,
+                ambientColor = if (focused) cardColor else Color.Black,
+            )
             .clip(shape)
-            .background(Brush.linearGradient(listOf(cardColor, cardColor.copy(alpha = 0.5f)))),
+            .background(Brush.linearGradient(listOf(cardColor, cardColor.copy(alpha = 0.45f), Color(0xFF0B0E16)))),
     ) {
-        if (item.posterUrl != null) {
-            // allowHardware(false) so Palette can read pixels for the dominant colour (#2)
-            val request = remember(item.posterUrl) {
-                ImageRequest.Builder(ctx).data(item.posterUrl).allowHardware(false)
+        // wide art fills the card; the poster stands in when there's no backdrop (or it 404s)
+        var url by remember(item.id) { mutableStateOf(item.backdropUrl ?: item.posterUrl) }
+        if (url != null) {
+            val request = remember(url) {
+                ImageRequest.Builder(ctx).data(url).allowHardware(false) // Palette reads pixels
                     .apply { item.posterHeaders.forEach { (k, v) -> addHeader(k, v) } }
                     .build()
             }
-            // once the poster loads, fade + gently zoom it in (settles 1.08x -> 1x)
-            // instead of popping in hard. Plain AsyncImage (no per-card subcomposition —
-            // much cheaper to compose on the low-end stick); the shimmer sits underneath.
-            var loaded by remember(item.posterUrl) { mutableStateOf(false) }
+            var loaded by remember(url) { mutableStateOf(false) }
             val reveal by animateFloatAsState(if (loaded) 1f else 0f, tween(460), label = "reveal")
             if (reveal < 1f) Shimmer(Modifier.fillMaxSize())
             AsyncImage(
                 model = request,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().clip(shape).graphicsLayer {
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize().graphicsLayer {
                     alpha = reveal
-                    val s = 1.08f - 0.08f * reveal
+                    val s = 1.06f - 0.06f * reveal
                     scaleX = s; scaleY = s
                 },
                 onSuccess = { state ->
                     (state.result.drawable as? BitmapDrawable)?.bitmap?.let { bmp ->
-                        // adopt the actual image ratio so the card matches what loaded
-                        if (bmp.height > 0) cardAspect = (bmp.width.toFloat() / bmp.height).coerceIn(0.5f, 1.85f)
-                        // Palette is CPU-heavy (100-200 ms per poster on the stick) — never on main.
-                        paletteScope.launch {
-                            cardColor = withContext(Dispatchers.Default) { dominantColor(bmp, item.color) }
-                        }
+                        paletteScope.launch { cardColor = withContext(Dispatchers.Default) { dominantColor(bmp, item.color) } }
                     }
                     loaded = true
                 },
-                onError = { loaded = true }, // drop the shimmer; the card's colour gradient shows
+                onError = {
+                    if (url != item.posterUrl && item.posterUrl != null) url = item.posterUrl else loaded = true
+                },
             )
         }
-        // title scrim: full-height gradient (transparent top -> dark bottom) so the
-        // darkening eases in with no hard band edge that reads as a "cut-off" line.
+        // light bottom scrim so the name reads over any artwork
         Box(Modifier.matchParentSize().background(
             Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to Color.Transparent,
-                    0.55f to Color.Transparent,
-                    1.0f to Color.Black.copy(0.92f),
-                ),
+                0.0f to Color.Transparent, 0.5f to Color.Transparent,
+                0.75f to Color.Black.copy(0.45f), 1.0f to Color.Black.copy(0.85f),
             ),
         ))
-        Txt(item.title, Color.White, 10.5.sp, FontWeight.Bold,
-            Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 7.dp, bottom = 9.dp))
-        // which app this opens in (Plex, Jellyfin, YouTube…): tiny icon, top-right. Hidden on
-        // the highlighted card — fades out with the focus rim (fa) and back in on blur.
-        // A title on both servers (merged) stacks the other server's mark under it.
-        if (fa < 0.999f) {
-            val pkgs = remember(item) { item.allCopies.mapNotNull { it.launchPackage }.distinct() }
-            if (pkgs.isNotEmpty()) Column(
-                Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).graphicsLayer { alpha = 1f - fa },
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) { pkgs.forEach { SourceBadge(it) } }
-        }
-        // progress
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(0.22f))) {
-            Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(3.dp).background(Color.White))
-        }
-        // ---- FOCUS RIM: a clean bright border only — no frosted overlay that would
-        // wash out / dim the poster. Scale + this rim + the room's ambient glow mark focus.
+        // which app(s) this opens in: a tiny mark, top-right, only while highlighted
         if (fa > 0.001f) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fa }
-                .border(1.5.dp, Color.White.copy(0.95f), shape))
+            val pkgs = remember(item) { item.allCopies.mapNotNull { it.launchPackage }.distinct() }
+            if (pkgs.isNotEmpty()) Row(
+                Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 9.dp).graphicsLayer { alpha = fa },
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) { pkgs.forEach { SourceBadge(it, size = 11.dp) } }
+        }
+        // just the name and a hairline progress
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 13.dp, end = 13.dp, bottom = 11.dp)) {
+            Txt(item.title, Color.White, if (height >= CARD_MID) 15.sp else 13.sp, FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(0.16f))) {
+                Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).height(1.dp).background(Color.White))
+            }
+        }
+        // focus rim: clean bright border (zoom + rim + the room's ambient glow mark focus)
+        if (fa > 0.001f) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fa }.border(1.5.dp, Color.White.copy(0.95f), shape))
         }
     }
 }
+
 
 private fun isSelectKey(code: Int) = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
     code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
@@ -1084,8 +1084,18 @@ private fun Shimmer(modifier: Modifier = Modifier) {
     )
 }
 
+private val NAV_ICON = 18.dp        // collapsed icon
+private val NAV_ICON_OPEN = 33.dp   // icon inside an open panel card
+private val NAV_PANEL_W = 320.dp
+
+/**
+ * Left navigation. Closed: the app icons as a small, tight stack on the left edge, no
+ * background. When focus enters it, it opens into a dark liquid-glass panel of app cards
+ * overlaying the grid (dimmed behind). Up/Down move, OK launches, Right/Back return to the grid;
+ * holding OK enters edit mode (Up/Down reorder, OK hide, Back done).
+ */
 @Composable
-private fun Dock(
+private fun BoxScope.SideNav(
     apps: List<AppInfo>,
     editMode: Boolean,
     onFocusColor: (Color) -> Unit,
@@ -1096,120 +1106,194 @@ private fun Dock(
     onExitEdit: () -> Unit,
     onOpenSettings: () -> Unit,
     onNav: () -> Unit,
+    onLeave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val firstTile = remember { FocusRequester() }
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlassGroup {
-            apps.forEachIndexed { i, app ->
-                AppTile(
-                    app = app,
-                    editMode = editMode,
-                    onFocus = { onFocusColor(app.color); onNav() },
-                    onLaunch = { onLaunch(app) },
-                    onEnterEdit = onEnterEdit,
-                    onMoveLeft = { onMove(app, true) },
-                    onMoveRight = { onMove(app, false) },
-                    onToggleHide = { onToggleHide(app) },
-                    onExitEdit = onExitEdit,
-                    modifier = if (i == 0) Modifier.focusRequester(firstTile) else Modifier,
-                )
+    var focusedCount by remember { mutableStateOf(0) }
+    val open = focusedCount > 0 || editMode
+    val t by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 520f), label = "nav")
+    // one requester per row (apps + Settings): Up/Down are moved by hand so focus never
+    // escapes into the grid behind the panel
+    val count = apps.size + 1
+    val rows = remember(count) { List(count) { FocusRequester() } }
+    val onRowFocus: (Boolean) -> Unit = { f -> focusedCount = (focusedCount + if (f) 1 else -1).coerceAtLeast(0) }
+
+    // dim the grid behind the open panel (darker on the left, where the panel sits)
+    if (t > 0.001f) Box(
+        Modifier.matchParentSize().graphicsLayer { alpha = t }.background(
+            Brush.horizontalGradient(listOf(Color(0xC005070D), Color(0x7305070D), Color(0x4005070D))),
+        ),
+    )
+    val panelShape = RoundedCornerShape(24.dp)
+    Box(
+        modifier
+            .align(Alignment.TopStart)
+            .fillMaxHeight()
+            .padding(start = lerpDp(18.dp, 14.dp, t), top = 14.dp, bottom = 14.dp)
+            .width(lerpDp(28.dp, NAV_PANEL_W, t)),
+    ) {
+        // the glass panel itself — only drawn while open
+        if (t > 0.001f) Box(
+            Modifier.matchParentSize().graphicsLayer { alpha = t }
+                .shadow(40.dp, panelShape, clip = false, spotColor = Color.Black, ambientColor = Color.Black)
+                .clip(panelShape)
+                .background(Brush.linearGradient(
+                    0f to Color(0xD9161B28), 0.4f to Color(0xE00E121C), 1f to Color(0xEB080A12),
+                ))
+                .drawBehind {
+                    // inner sheen from the top-left and a faint cool glow bottom-right
+                    drawRect(Brush.radialGradient(
+                        listOf(Color.White.copy(0.10f), Color.Transparent),
+                        center = Offset(size.width * 0.2f, 0f), radius = size.width * 0.9f,
+                    ))
+                    drawRect(Brush.radialGradient(
+                        listOf(Color(0x147896FF), Color.Transparent),
+                        center = Offset(size.width * 0.9f, size.height), radius = size.width * 0.8f,
+                    ))
+                    // specular top edge
+                    drawRect(
+                        Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(0.32f), Color.Transparent)),
+                        size = Size(size.width, 1.dp.toPx()),
+                    )
+                }
+                .border(1.dp, Color.White.copy(0.14f), panelShape),
+        )
+        Column(
+            Modifier.fillMaxHeight().fillMaxWidth()
+                .padding(horizontal = lerpDp(0.dp, 13.dp, t), vertical = lerpDp(0.dp, 17.dp, t)),
+            verticalArrangement = if (open) Arrangement.Top else Arrangement.Center,
+            horizontalAlignment = if (open) Alignment.Start else Alignment.CenterHorizontally,
+        ) {
+            if (t > 0.5f) Row(
+                Modifier.padding(start = 5.dp, bottom = 8.dp).graphicsLayer { alpha = (t - 0.5f) * 2f },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(painterResource(R.drawable.lumen_logo), null, Modifier.size(22.dp))
+                Spacer(Modifier.width(9.dp))
+                Txt("LumenTV", Color.White, 15.sp, FontWeight.ExtraBold, maxLines = 1)
             }
-            // Settings lives as the last icon in the SAME pill (no separate dock box).
-            DockButton("⚙", onFocus = onNav) { onOpenSettings() }
+            Column(
+                Modifier.weight(1f, fill = open).then(
+                    if (open) Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier,
+                ),
+                verticalArrangement = Arrangement.spacedBy(lerpDp(7.dp, 6.dp, t)),
+            ) {
+                apps.forEachIndexed { i, app ->
+                  // keyed by package: a reordered app keeps its composable, so focus moves with it
+                  androidx.compose.runtime.key(app.packageName) {
+                    NavItem(
+                        label = app.label, t = t, editMode = editMode,
+                        icon = { Image(app.icon, app.label, Modifier.fillMaxSize()) },
+                        modifier = Modifier.focusRequester(rows[i]),
+                        onFocus = { f -> onRowFocus(f); if (f) { onFocusColor(app.color); onNav() } },
+                        onClick = { if (editMode) onToggleHide(app) else onLaunch(app) },
+                        onLongPress = { if (!editMode) onEnterEdit() },
+                        onUp = { if (editMode) onMove(app, true) else if (i > 0) runCatching { rows[i - 1].requestFocus() } },
+                        onDown = { if (editMode) onMove(app, false) else runCatching { rows[i + 1].requestFocus() } },
+                        onLeave = { if (editMode) onExitEdit() else onLeave() },
+                    )
+                  }
+                }
+            }
+            if (!open) Box(Modifier.padding(vertical = 5.dp).width(9.dp).height(1.dp).background(Color.White.copy(0.16f)))
+            NavItem(
+                label = "Launcher settings", t = t, editMode = false,
+                icon = {
+                    Box(Modifier.fillMaxSize().background(Color.White.copy(0.14f)), contentAlignment = Alignment.Center) {
+                        Txt("⚙", Color.White.copy(0.85f), lerpSp(9f, 15f, t), FontWeight.Normal)
+                    }
+                },
+                modifier = Modifier.focusRequester(rows[count - 1]).then(if (open) Modifier.padding(top = 8.dp) else Modifier),
+                onFocus = { f -> onRowFocus(f); if (f) onNav() },
+                onClick = { if (!editMode) onOpenSettings() },
+                onLongPress = {},
+                onUp = { if (count > 1) runCatching { rows[count - 2].requestFocus() } },
+                onDown = {},
+                onLeave = { if (editMode) onExitEdit() else onLeave() },
+            )
         }
     }
 }
 
+/** One nav entry: a bare small icon when closed, a glass card (icon + name) when open. */
 @Composable
-private fun GlassGroup(content: @Composable () -> Unit) {
-    Row(
-        Modifier
-            // dock pill smoothly grows/shrinks as apps load or are hidden/shown
-            .animateContentSize(animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f))
-            .background(
-                Brush.verticalGradient(listOf(Color.White.copy(0.17f), Color.White.copy(0.06f), Color.White.copy(0.03f))),
-                RoundedCornerShape(16.dp),
-            )
-            .border(1.dp, Color.White.copy(0.16f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        content = { content() },
-    )
-}
-
-@Composable
-private fun AppTile(
-    app: AppInfo,
-    editMode: Boolean,
-    onFocus: () -> Unit,
-    onLaunch: () -> Unit,
-    onEnterEdit: () -> Unit,
-    onMoveLeft: () -> Unit,
-    onMoveRight: () -> Unit,
-    onToggleHide: () -> Unit,
-    onExitEdit: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun NavItem(
+    label: String, t: Float, editMode: Boolean,
+    icon: @Composable () -> Unit,
+    modifier: Modifier,
+    onFocus: (Boolean) -> Unit, onClick: () -> Unit, onLongPress: () -> Unit,
+    onUp: () -> Unit, onDown: () -> Unit, onLeave: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(11.dp)
-    // clean TV focus: magnify + soft lift shadow only (no rim/gloss — icons vary in shape)
-    val scale by animateFloatAsState(if (focused) 1.2f else 1f, spring(dampingRatio = 0.6f, stiffness = 1000f), label = "scale")
-    val elev by animateDpAsState(if (focused) 13.dp else 0.dp, tween(130), label = "elev")
-    var downAt by remember { mutableStateOf(0L) }
-    // entrance: fade + scale in when the icon first appears (e.g. apps finish loading)
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 520f)) }
-    Box(
+    var downAt by remember { mutableStateOf(-1L) }
+    val fa by animateFloatAsState(if (focused) 1f else 0f, tween(140), label = "navFocus")
+    val shape = RoundedCornerShape(lerpDp(5.dp, 14.dp, t))
+    val iconShape = RoundedCornerShape(lerpDp(5.dp, 9.dp, t))
+    val iconSize = lerpDp(NAV_ICON, NAV_ICON_OPEN, t)
+    val open = t > 0.5f
+    Row(
         modifier
-            .size(44.dp)
-            .graphicsLayer {
-                alpha = enter.value
-                val s = scale * (0.8f + 0.2f * enter.value)
-                scaleX = s; scaleY = s
-            }
-            .onFocusChanged { if (it.isFocused) { focused = true; onFocus() } else focused = false }
-            // Handle select + edit keys ourselves: short-press = launch/hide, long-press = enter edit.
-            // Consuming the key stops the system settings panel hijacking a long press.
+            .then(if (open) Modifier.fillMaxWidth() else Modifier)
+            .height(lerpDp(NAV_ICON, 50.dp, t))
+            .graphicsLayer { val s = 1f + 0.04f * fa * t; scaleX = s; scaleY = s }
+            .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; onFocus(it.isFocused) } }
             .onKeyEvent { e ->
                 val ev = e.nativeKeyEvent
-                val isSelect = ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
-                    ev.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
-                    ev.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
                 when {
-                    isSelect && ev.action == android.view.KeyEvent.ACTION_DOWN -> {
-                        if (ev.repeatCount == 0) downAt = android.os.SystemClock.uptimeMillis()
-                        true
-                    }
-                    isSelect && ev.action == android.view.KeyEvent.ACTION_UP -> {
-                        val held = android.os.SystemClock.uptimeMillis() - downAt
-                        when {
-                            editMode -> onToggleHide()
-                            held >= 450L -> onEnterEdit()
-                            else -> onLaunch()
-                        }
-                        true
-                    }
-                    editMode && ev.action == android.view.KeyEvent.ACTION_DOWN -> when (ev.keyCode) {
-                        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { onMoveLeft(); true }
-                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { onMoveRight(); true }
-                        android.view.KeyEvent.KEYCODE_BACK -> { onExitEdit(); true }
-                        else -> false
-                    }
+                    isSelectKey(ev.keyCode) -> handleSelectKey(ev, downAt, { downAt = it }, onClick = onClick, onLongPress = onLongPress)
+                    ev.action != android.view.KeyEvent.ACTION_DOWN -> false
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP -> { onUp(); true }
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { onDown(); true }
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ||
+                        ev.keyCode == android.view.KeyEvent.KEYCODE_BACK -> { onLeave(); true }
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT -> true
                     else -> false
                 }
             }
             .focusable()
-            .shadow(elev, shape, clip = false, spotColor = Color.Black.copy(0.6f), ambientColor = Color.Black.copy(0.5f))
-            .clip(shape),
+            .then(
+                if (t > 0.001f) Modifier
+                    .clip(shape)
+                    // glass chip; the focused one is a brighter lens with a light rim + sheen
+                    .background(Brush.verticalGradient(listOf(
+                        Color.White.copy((0.045f + 0.155f * fa) * t),
+                        Color.White.copy((0.012f + 0.058f * fa) * t),
+                        Color.White.copy((0.012f + 0.088f * fa) * t),
+                    )))
+                    .drawBehind {
+                        if (fa > 0f) drawRect(
+                            Brush.linearGradient(
+                                listOf(Color.White.copy(0.16f * fa * t), Color.Transparent),
+                                start = Offset.Zero, end = Offset(size.width * 0.32f, size.height),
+                            ),
+                        )
+                        drawRect(Color.White.copy((0.07f + 0.48f * fa) * t), size = Size(size.width, 1.dp.toPx()))
+                    }
+                    .border(1.dp, Color.White.copy((0.05f + 0.29f * fa) * t), shape)
+                    .padding(horizontal = 11.dp)
+                else Modifier,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(app.icon, app.label, Modifier.fillMaxSize())
-        if (editMode) {
-            Box(Modifier.fillMaxSize().border(2.dp, Color(0xFF8FB9FF), shape))
+        Box(
+            Modifier.size(iconSize)
+                .graphicsLayer { alpha = 0.72f + 0.28f * maxOf(t, fa) }
+                .shadow(3.dp, iconShape, clip = false, spotColor = Color.Black, ambientColor = Color.Black)
+                .clip(iconShape)
+                .then(if (!open && focused) Modifier.border(1.dp, Color.White.copy(0.9f), iconShape) else Modifier),
+        ) { icon() }
+        if (open) {
+            Spacer(Modifier.width(12.dp))
+            Txt(label, if (focused) Color.White else Color(0xB8E6EAF2), 15.sp,
+                if (focused) FontWeight.Bold else FontWeight.SemiBold, Modifier.weight(1f), maxLines = 1)
+            if (editMode && focused) Txt("▲▼", Color(0xFF8FB9FF), 10.sp, FontWeight.Bold)
         }
     }
 }
+
+private fun lerpDp(a: androidx.compose.ui.unit.Dp, b: androidx.compose.ui.unit.Dp, t: Float) = a + (b - a) * t
+private fun lerpSp(a: Float, b: Float, t: Float) = (a + (b - a) * t).sp
+
 
 @Composable
 private fun UpdateChip(text: String, onClick: () -> Unit, onFocus: () -> Unit, modifier: Modifier = Modifier) {
@@ -1226,27 +1310,6 @@ private fun UpdateChip(text: String, onClick: () -> Unit, onFocus: () -> Unit, m
             .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
         Txt("⬆  $text", if (focused) Color(0xFF0A0E16) else Color(0xFFCFE0FF), 10.5.sp, FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun DockButton(glyph: String, onFocus: () -> Unit = {}, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(11.dp)
-    val scale by animateFloatAsState(if (focused) 1.14f else 1f, spring(dampingRatio = 0.62f, stiffness = 1100f), label = "scale")
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .size(44.dp)
-            .scale(scale)
-            .onFocusChanged { if (it.isFocused && !focused) onFocus(); focused = it.isFocused }
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .clip(shape)
-            .background(Color.White.copy(0.1f))
-            .then(if (focused) Modifier.border(1.5.dp, Color.White.copy(0.92f), shape) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        Txt(glyph, Color.White.copy(if (focused) 1f else 0.7f), 18.sp, FontWeight.Normal)
     }
 }
 

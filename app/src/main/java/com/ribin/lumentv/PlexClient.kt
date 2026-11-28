@@ -74,15 +74,15 @@ object PlexClient {
         }
     }.getOrNull()
 
-    private fun posterUrl(base: String, thumb: String): String? {
+    private fun posterUrl(base: String, thumb: String, w: Int = 320, h: Int = 480): String? {
         if (thumb.isBlank()) return null
         val server = base.toHttpUrlOrNull() ?: return null
         val original = server.resolve(thumb) ?: return null
         if (original.host != server.host || original.port != server.port) return null
         return server.newBuilder()
             .addPathSegments("photo/:/transcode")
-            .addQueryParameter("width", "320")
-            .addQueryParameter("height", "480")
+            .addQueryParameter("width", w.toString())
+            .addQueryParameter("height", h.toString())
             .addQueryParameter("minSize", "1")
             .addQueryParameter("upscale", "0")
             .addQueryParameter("url", original.encodedPath + (original.encodedQuery?.let { "?$it" } ?: ""))
@@ -127,6 +127,9 @@ object PlexClient {
         // and required to stay on the same host; the token goes in a header, not the URL.
         val thumb = obj.optString("thumb")
         val posterUrl = posterUrl(base, thumb)
+        // wide art for the focused (expanded) card: the show's fanart for an episode
+        val art = (if (isEpisode) obj.optString("grandparentArt") else "").ifBlank { obj.optString("art") }
+        val backdropUrl = posterUrl(base, art, 960, 540)
 
         // Deep link the Plex Android TV app actually handles (verified on the stick against
         // Plex 10.30): plex://server://<machineId>/com.plexapp.plugins.library/library/metadata/<id>
@@ -144,14 +147,14 @@ object PlexClient {
             subtitle = subtitle,
             year = year,
             posterUrl = posterUrl,
-            backdropUrl = null,
+            backdropUrl = backdropUrl,
             progress = progress,
             color = Color(0xFF3A5A7A),
             source = "Plex",
             launchPackage = "com.plexapp.android",
             deepLink = deepLink,
             isEpisode = isEpisode,
-            posterHeaders = if (posterUrl != null) mapOf("X-Plex-Token" to token) else emptyMap(),
+            posterHeaders = if (posterUrl != null || backdropUrl != null) mapOf("X-Plex-Token" to token) else emptyMap(),
             origin = Origin.PLEX,
             serverId = machineId,
             positionMs = viewOffset.takeIf { it > 0L },

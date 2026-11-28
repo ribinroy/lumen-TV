@@ -135,7 +135,8 @@ object JellyfinClient {
             subtitle = subtitle,
             year = year,
             posterUrl = posterUrl,
-            backdropUrl = null,
+            // series fanart for an episode; a 404 just leaves the poster in the wide card
+            backdropUrl = "$base/Items/$imageId/Images/Backdrop?maxWidth=960&quality=85",
             progress = progress,
             color = Color(0xFF3A5A7A),
             source = "Jellyfin",
