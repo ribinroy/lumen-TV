@@ -153,9 +153,9 @@ private fun netStatus(ctx: Context): NetStatus {
  */
 private fun launchMedia(ctx: Context, item: MediaItem) {
     if (com.ribin.lumentv.demo.DemoMode.active) return // made-up titles: nothing to open
-    // Plex / Jellyfin cards open in LumenPlay when it's installed, has the server and the
-    // user hasn't chosen "Server app" (Settings); otherwise the owning app as before.
-    if ((item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN) && LumenPlayLink.isAvailable(ctx)) {
+    // Plex / Jellyfin / Emby cards open in LumenPlay when it's installed, has the server and
+    // the user hasn't chosen "Server app" (Settings); otherwise the owning app as before.
+    if ((item.origin == Origin.PLEX || item.origin == Origin.JELLYFIN || item.origin == Origin.EMBY) && LumenPlayLink.isAvailable(ctx)) {
         val owner = ctx as? androidx.lifecycle.LifecycleOwner
         if (owner != null) {
             owner.lifecycleScope.launch {
@@ -503,8 +503,16 @@ private fun Dashboard() {
             .size(DESIGN_W, DESIGN_H)
             .graphicsLayer { scaleX = scale; scaleY = scale },
       ) {
-        AmbientGlow(ambient, Modifier.fillMaxSize())
-        if (ui.weatherEffects) WeatherBackground(weather.weather, weather.isDay, Modifier.fillMaxSize())
+        // Each animated background gets its OWN layer: their ~25 fps redraws then re-record only
+        // themselves, not the whole dashboard (cards, text) that shares the parent layer.
+        AmbientGlow(ambient, Modifier.fillMaxSize().graphicsLayer())
+        if (ui.weatherEffects) WeatherBackground(weather.weather, weather.isDay, Modifier.fillMaxSize().graphicsLayer())
+
+        // Everything in front of the animated background lives in ONE cached GPU layer. The
+        // background repaints ~25×/s; without this each of those frames re-issued every card,
+        // text and icon. Now the foreground is re-rendered only when it actually changes
+        // (focus moves, images arriving), and background frames just composite the texture.
+        Box(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
 
         // header: just the time (weather lives in the strip below)
         val statusText = if (ui.showClock) clock else ""
@@ -584,6 +592,7 @@ private fun Dashboard() {
             },
         )
         menuItem?.let { CardMenu(it, onAction = onMenuAction, onDismiss = closeMenu) }
+        } // cached foreground layer
       }
       if (showIntro) LogoIntro(
           onRisen = { introRisen = true },
@@ -704,6 +713,7 @@ private val GRID_TOP = 104.dp         // the grid layer starts under the weather
 private val GRID_PAD_TOP = 46.dp      // first row at 150 dp; room for the focused card's glow above it
 private val GRID_FADE_START = 378.dp  // cards begin to fade here...
 private val GRID_FADE_END = 428.dp    // ...and are gone at the bottom edge
+private val CARD_HERO = 300.dp // the first title, two columns wide
 private val CARD_TALL = 250.dp
 private val CARD_MID = 200.dp
 private val CARD_SMALL = 150.dp
@@ -787,38 +797,49 @@ private fun MasonryGrid(
                 .verticalScroll(scroll),
         ) {
         Box(Modifier.fillMaxWidth().height(GRID_TOP)) { header() }
-        Row(
+        // Hero layout: the first title spans two columns; the third column runs beside it and
+        // the other two continue the masonry underneath. Items after the hero go round-robin
+        // over the three columns, so focus order still reads left → right, top → bottom.
+        androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier.padding(start = GRID_LEFT, end = GRID_RIGHT, top = GRID_PAD_TOP, bottom = 70.dp),
-            horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
         ) {
-            for (col in 0 until GRID_COLS) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
-                    var row = 0
-                    var i = col
-                    while (i < items.size) {
-                        val index = i
-                        val item = items[index]
-                        val isCurrent by remember(index, items.size) {
-                            derivedStateOf { index == focusedIndex.coerceAtMost(items.lastIndex) }
+            val colW = (maxWidth - GRID_GAP * (GRID_COLS - 1)) / GRID_COLS
+            @Composable
+            fun Cell(index: Int, height: androidx.compose.ui.unit.Dp, width: androidx.compose.ui.unit.Dp) {
+                val item = items[index]
+                val isCurrent by remember(index, items.size) {
+                    derivedStateOf { index == focusedIndex.coerceAtMost(items.lastIndex) }
+                }
+                androidx.compose.runtime.key(item.id) {
+                    GridCard(
+                        item, height,
+                        Modifier.width(width)
+                            .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                            .then(if (isCurrent) Modifier.focusRequester(currentFocus) else Modifier),
+                        onFocus = {
+                            if (focusedIndex != index) { if (armed[0]) onMove() }
+                            armed[0] = true
+                            focusedIndex = index; onFocusItem(index)
+                        },
+                        onAmbient = onAmbient,
+                        onLongPress = { onLongPress(item) },
+                    )
+                }
+            }
+            /** Items of masonry column [col] (after the hero), each with its row number. */
+            fun column(col: Int) = (1 until items.size).filter { (it - 1) % GRID_COLS == col }.mapIndexed { row, i -> i to row }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+                Column(Modifier.width(colW * 2 + GRID_GAP), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+                    Cell(0, CARD_HERO, colW * 2 + GRID_GAP)
+                    Row(horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+                        for (col in 0..1) Column(Modifier.width(colW), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+                            column(col).forEach { (i, row) -> Cell(i, cardHeight(col, row), colW) }
                         }
-                        androidx.compose.runtime.key(item.id) {
-                            GridCard(
-                                item, cardHeight(col, row),
-                                Modifier
-                                    .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                                    .then(if (isCurrent) Modifier.focusRequester(currentFocus) else Modifier),
-                                onFocus = {
-                                    if (focusedIndex != index) { if (armed[0]) onMove() }
-                                    armed[0] = true
-                                    focusedIndex = index; onFocusItem(index)
-                                },
-                                onAmbient = onAmbient,
-                                onLongPress = { onLongPress(item) },
-                            )
-                        }
-                        row++
-                        i += GRID_COLS
                     }
+                }
+                Column(Modifier.width(colW), verticalArrangement = Arrangement.spacedBy(GRID_GAP)) {
+                    column(2).forEach { (i, row) -> Cell(i, cardHeight(2, row), colW) }
                 }
             }
         }
@@ -909,7 +930,7 @@ private fun GridCard(
         ) { Txt("NEW", Color(0xFF0A0E16), 8.5.sp, FontWeight.ExtraBold, maxLines = 1) }
         // just the name and a hairline progress (none for a new, unstarted title)
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 13.dp, end = 13.dp, bottom = 11.dp)) {
-            Txt(item.title, Color.White, if (height >= CARD_MID) 15.sp else 13.sp, FontWeight.Bold, maxLines = 1)
+            Txt(item.title, Color.White, if (height >= CARD_HERO) 20.sp else if (height >= CARD_MID) 15.sp else 13.sp, FontWeight.Bold, maxLines = 1)
             if (!item.isNew) {
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(0.16f))) {
@@ -1185,7 +1206,7 @@ private fun BoxScope.SideNav(
                 androidx.compose.runtime.key(app.packageName) {
                     NavIcon(
                         label = app.label, magnify = magnify(i), editMode = editMode, active = active,
-                        icon = { Image(app.icon, app.label, Modifier.fillMaxSize()) },
+                        icon = { filter -> Image(app.icon, app.label, Modifier.fillMaxSize(), colorFilter = filter) },
                         modifier = Modifier.focusRequester(rows[i]),
                         onFocus = { f -> onRowFocus(i, f); if (f) { onFocusColor(app.color); onNav() } },
                         onClick = { if (editMode) onToggleHide(app) else onLaunch(app) },
@@ -1199,7 +1220,7 @@ private fun BoxScope.SideNav(
             Box(Modifier.padding(start = 4.5.dp).width(9.dp).height(1.dp).background(Color.White.copy(0.18f)))
             NavIcon(
                 label = "Launcher settings", magnify = magnify(count - 1), editMode = false, active = active,
-                icon = {
+                icon = { _ ->
                     Box(Modifier.fillMaxSize().background(Color(0xFF2A2F3A)), contentAlignment = Alignment.Center) {
                         Txt("⚙", Color.White.copy(0.85f), 9.sp * magnify(count - 1), FontWeight.Normal)
                     }
@@ -1220,7 +1241,7 @@ private fun BoxScope.SideNav(
 @Composable
 private fun NavIcon(
     label: String, magnify: Float, editMode: Boolean, active: Boolean,
-    icon: @Composable () -> Unit,
+    icon: @Composable (androidx.compose.ui.graphics.ColorFilter?) -> Unit,
     modifier: Modifier,
     onFocus: (Boolean) -> Unit, onClick: () -> Unit, onLongPress: () -> Unit,
     onUp: () -> Unit, onDown: () -> Unit, onLeave: () -> Unit,
@@ -1232,7 +1253,6 @@ private fun NavIcon(
     val iconShape = RoundedCornerShape(size * 0.24f)
     // at rest the dock stays quiet: greyscale and dim; colour comes back while it has focus
     val colour by animateFloatAsState(if (active) 1f else 0f, tween(260), label = "navColour")
-    val greyPaint = remember { androidx.compose.ui.graphics.Paint() }
     Row(
         modifier
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; onFocus(it.isFocused) } }
@@ -1254,19 +1274,23 @@ private fun NavIcon(
     ) {
         Box(
             Modifier.size(size)
-                .graphicsLayer { alpha = if (magnify > 1f) 1f else 0.5f + 0.28f * colour }
-                .drawWithContent {
-                    if (colour >= 0.999f) drawContent() else {
-                        greyPaint.colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                            androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(colour) })
-                        drawContext.canvas.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, drawContext.size), greyPaint)
-                        drawContent()
-                        drawContext.canvas.restore()
-                    }
+                // alpha per draw op (ModulateAlpha): no offscreen layer per icon
+                .graphicsLayer {
+                    alpha = if (magnify > 1f) 1f else 0.5f + 0.28f * colour
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                 }
                 .clip(iconShape)
                 .then(if (editMode && focused) Modifier.border(1.5.dp, Color(0xFF8FB9FF), iconShape) else Modifier),
-        ) { icon() }
+        ) {
+            // greyscale at rest as a colour filter on the bitmap itself (no saveLayer); the
+            // filter is rebuilt only while the colour fades, not on every background frame
+            val sat = (colour * 20f).toInt() / 20f
+            val filter = remember(sat) {
+                if (sat >= 1f) null
+                else androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(sat) })
+            }
+            icon(filter)
+        }
         // name tag to the right of the focused icon (like the Dock's tooltip)
         if (la > 0.001f) Row(
             Modifier.padding(start = 10.dp)

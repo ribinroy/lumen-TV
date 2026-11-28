@@ -77,6 +77,10 @@ internal fun WeatherBand(
         if (row < list.firstVisibleItemIndex + 1 || row > list.firstVisibleItemIndex + 5) list.animateScrollToItem(target)
     }
     val fa by animateFloatAsState(if (focused) 1f else 0f, tween(160), label = "wxFocus")
+    // left-edge fade only once the row has scrolled (hours hidden to the left); at the start
+    // it would eat into "Now" and its highlight
+    val scrolled by remember { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
+    val lf by animateFloatAsState(if (focused && scrolled) 1f else 0f, tween(160), label = "wxLeftFade")
 
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,10 +116,10 @@ internal fun WeatherBand(
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
-                        val leftFade = 0.08f * fa
+                        val leftFade = 0.08f * lf
                         drawRect(
                             Brush.horizontalGradient(
-                                0f to (if (fa > 0f) Color.Black.copy(alpha = 1f - fa) else Color.Black),
+                                0f to (if (lf > 0f) Color.Black.copy(alpha = 1f - lf) else Color.Black),
                                 leftFade.coerceAtLeast(0.0001f) to Color.Black,
                                 0.45f to Color.Black, 1f to Color.Transparent,
                             ),
