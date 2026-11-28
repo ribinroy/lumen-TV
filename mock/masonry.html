@@ -23,7 +23,7 @@
             letter-spacing:3px; color:#8FB9FF; text-transform:uppercase; }
 
   /* masonry: 3 columns, 52dp side margins, 16dp gaps -> 274.7dp columns */
-  .grid{ position:absolute; inset:0; padding:128px 80px 0 140px; display:flex; gap:32px; z-index:4;
+  .grid{ position:absolute; inset:0; padding:300px 80px 0 140px; display:flex; gap:32px; z-index:4;
          -webkit-mask-image:linear-gradient(180deg,#000 0,#000 964px,transparent 1064px); }
   .col{ flex:1; display:flex; flex-direction:column; gap:32px; }
 
@@ -116,14 +116,55 @@
   .card .src{ position:absolute; top:18px; right:18px; left:auto; display:none; gap:6px; }
   .card.sel .src{ display:flex; }
   .card .src .badge{ width:22px; height:22px; border-radius:6px; font-size:12px; box-shadow:0 2px 6px rgba(0,0,0,.5); }
+
+  /* ---- weather band: top ~20%, airy. The hourly row runs on to the right and fades out;
+          D-pad Up from the grid focuses it, Left/Right walk through the forecast hours. ---- */
+  .wx-band{ position:absolute; left:140px; right:330px; top:76px; z-index:5; display:flex; align-items:center; gap:120px; }
+  .now{ display:flex; align-items:center; gap:22px; flex:none; }
+  .now svg{ width:44px; height:44px; opacity:.85; }
+  .now .temp{ font-size:56px; font-weight:300; letter-spacing:-1.5px; line-height:1; }
+  .now .info{ display:flex; flex-direction:column; gap:6px; margin-left:6px; }
+  .now .cond{ font-size:21px; font-weight:600; color:#E2E6EE; }
+  .now .sub{ font-size:17px; font-weight:500; color:#7D8696; }
+  .hwrap{ flex:1; overflow:hidden; padding:14px 0;
+          -webkit-mask-image:linear-gradient(90deg,#000 0,#000 45%,transparent 100%); }
+  .hourly{ display:flex; gap:20px; transition:transform .3s ease; }
+  .hr{ flex:none; width:68px; display:flex; flex-direction:column; align-items:center; gap:10px; padding:12px 0; border-radius:16px;
+       border:1px solid transparent; }
+  .hr .t{ font-size:15px; font-weight:600; color:#6F7887; }
+  .hr svg{ width:26px; height:26px; opacity:.8; }
+  .hr .d{ font-size:18px; font-weight:600; color:#B8C0CC; }
+  .hr.nowh .t, .hr.nowh .d{ color:#fff; }
+  .day{ flex:none; align-self:center; font-size:13px; font-weight:700; letter-spacing:2px; color:#5C6575;
+        writing-mode:vertical-rl; transform:rotate(180deg); padding:0 4px; border-left:1px solid rgba(255,255,255,.10); }
+  /* focused (interacting): highlighted hour + a tiny detail line under the band */
+  .focus .hr.sel{ background:rgba(255,255,255,.08); border-color:rgba(255,255,255,.22); }
+  .focus .hr.sel .t, .focus .hr.sel .d{ color:#fff; }
+  .focus .hwrap{ -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 60%,transparent 100%); }
+  .detail{ position:absolute; left:140px; top:236px; z-index:5; font-size:17px; font-weight:500; color:#8A93A3; display:none; }
+  .detail b{ color:#E2E6EE; font-weight:600; }
+  .focus .detail{ display:block; }
+  .focus .card.sel{ transform:none; box-shadow:0 20px 50px rgba(0,0,0,.45); }
+  .focus .card.sel .src{ display:none; }
 </style>
 </head>
 <body>
 <div class="stage">
   <div class="amb"><div class="blob b1"></div><div class="blob b2"></div></div>
-  <img class="logo" src="ribin-icon.png" alt="">
-  <div class="status">20:14 · 6°C <span style="font-size:26px">◠</span></div>
+  <div class="status">20:14 <span style="font-size:26px">◠</span></div>
 
+  <div class="wx-band">
+    <div class="now">
+      <svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/><path d="M17 39l-2 5M25 39l-2 5M33 39l-2 5" stroke="#8FB9FF" stroke-width="2.6" stroke-linecap="round"/></svg>
+      <div class="temp">6°</div>
+      <div class="info">
+        <div class="cond">Light rain</div>
+        <div class="sub">Feels like 3°</div>
+      </div>
+    </div>
+    <div class="hwrap"><div class="hourly"><div class="hr nowh"><div class="t">Now</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/><path d="M17 39l-2 5M25 39l-2 5M33 39l-2 5" stroke="#8FB9FF" stroke-width="2.6" stroke-linecap="round"/></svg><div class="d">6°</div></div><div class="hr"><div class="t">21</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/><path d="M17 39l-2 5M25 39l-2 5M33 39l-2 5" stroke="#8FB9FF" stroke-width="2.6" stroke-linecap="round"/></svg><div class="d">6°</div></div><div class="hr"><div class="t">22</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">5°</div></div><div class="hr"><div class="t">23</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">4°</div></div><div class="day">SAT</div><div class="hr"><div class="t">00</div><svg viewBox="0 0 48 48"><path d="M30 8a14 14 0 1 0 10 22A12 12 0 0 1 30 8z" fill="none" stroke="#C9D3E6" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">3°</div></div><div class="hr sel"><div class="t">01</div><svg viewBox="0 0 48 48"><path d="M30 8a14 14 0 1 0 10 22A12 12 0 0 1 30 8z" fill="none" stroke="#C9D3E6" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">3°</div></div><div class="hr"><div class="t">02</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">2°</div></div><div class="hr"><div class="t">03</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">2°</div></div><div class="hr"><div class="t">04</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">2°</div></div><div class="hr"><div class="t">05</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">1°</div></div><div class="hr"><div class="t">06</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">1°</div></div><div class="hr"><div class="t">07</div><svg viewBox="0 0 48 48"><path d="M14 34h22a9 9 0 0 0 0-18 13 13 0 0 0-25 3A8 8 0 0 0 14 34z" fill="none" stroke="#DDE3EE" stroke-width="2.6" stroke-linejoin="round"/></svg><div class="d">2°</div></div><div class="hr"><div class="t">08</div><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="8" fill="none" stroke="#FFD27A" stroke-width="2.6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11 11l3.5 3.5M33.5 33.5L37 37M11 37l3.5-3.5M33.5 14.5L37 11" stroke="#FFD27A" stroke-width="2.6" stroke-linecap="round"/></svg><div class="d">3°</div></div><div class="hr"><div class="t">09</div><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="8" fill="none" stroke="#FFD27A" stroke-width="2.6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11 11l3.5 3.5M33.5 33.5L37 37M11 37l3.5-3.5M33.5 14.5L37 11" stroke="#FFD27A" stroke-width="2.6" stroke-linecap="round"/></svg><div class="d">5°</div></div><div class="hr"><div class="t">10</div><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="8" fill="none" stroke="#FFD27A" stroke-width="2.6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11 11l3.5 3.5M33.5 33.5L37 37M11 37l3.5-3.5M33.5 14.5L37 11" stroke="#FFD27A" stroke-width="2.6" stroke-linecap="round"/></svg><div class="d">7°</div></div><div class="hr"><div class="t">11</div><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="8" fill="none" stroke="#FFD27A" stroke-width="2.6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11 11l3.5 3.5M33.5 33.5L37 37M11 37l3.5-3.5M33.5 14.5L37 11" stroke="#FFD27A" stroke-width="2.6" stroke-linecap="round"/></svg><div class="d">8°</div></div><div class="hr"><div class="t">12</div><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="8" fill="none" stroke="#FFD27A" stroke-width="2.6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11 11l3.5 3.5M33.5 33.5L37 37M11 37l3.5-3.5M33.5 14.5L37 11" stroke="#FFD27A" stroke-width="2.6" stroke-linecap="round"/></svg><div class="d">8°</div></div></div></div>
+  </div>
+  <div class="detail">Sat 01:00 · <b>3°</b> · feels like 0° · rain 10% · wind 12 km/h</div>
   <div class="grid">
     <!-- column 1: tall, small -->
     <div class="col">
@@ -217,6 +258,6 @@
     </div>
   </div>
 </div>
-<script>if(location.hash==='#open')document.querySelector('.stage').classList.add('open');</script>
+<script>var st=document.querySelector('.stage');if(location.hash==='#open')st.classList.add('open');if(location.hash==='#wx'){st.classList.add('focus');document.querySelector('.hourly').style.transform='translateX(-264px)';}</script>
 </body>
 </html>

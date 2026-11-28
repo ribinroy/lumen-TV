@@ -37,17 +37,78 @@ object WeatherClient {
         runCatching {
             val (lat, lon) = geo(context)
             val unitParam = if (fahrenheit) "&temperature_unit=fahrenheit" else ""
+            val windParam = if (fahrenheit) "&wind_speed_unit=mph" else ""
             val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                "&current=temperature_2m,weather_code,is_day$unitParam"
+                "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
+                "&hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,wind_speed_10m" +
+                "&forecast_days=7&timezone=auto$unitParam$windParam"
             val req = Request.Builder().url(url).header("User-Agent", "LumenTV/0.1").build()
             http.newCall(req).execute().use { resp ->
-                val cur = JSONObject(resp.limitedBody()).getJSONObject("current")
-                val temp = cur.getDouble("temperature_2m").toInt()
+                val root = JSONObject(resp.limitedBody())
+                val cur = root.getJSONObject("current")
+                val temp = Math.round(cur.getDouble("temperature_2m")).toInt()
                 val code = cur.getInt("weather_code")
                 val isDay = cur.optInt("is_day", 1) == 1
-                WeatherState(codeToWeather(code), temp, isDay, if (fahrenheit) "F" else "C")
+                val feels = cur.optDouble("apparent_temperature").takeIf { !it.isNaN() }?.let { Math.round(it).toInt() }
+                val now = runCatching { java.time.LocalDateTime.parse(cur.getString("time")) }.getOrNull()
+                WeatherState(
+                    codeToWeather(code), temp, isDay, if (fahrenheit) "F" else "C",
+                    feelsLike = feels,
+                    condition = conditionText(code),
+                    hours = runCatching { parseHours(root.getJSONObject("hourly"), now) }.getOrDefault(emptyList()),
+                )
             }
         }.getOrDefault(WeatherState(Weather.CLEAR, null, true, if (fahrenheit) "F" else "C"))
+    }
+
+    /** Hourly arrays -> forecasts, starting at the hour that contains [now]. */
+    private fun parseHours(h: JSONObject, now: java.time.LocalDateTime?): List<HourForecast> {
+        val times = h.getJSONArray("time")
+        val temp = h.getJSONArray("temperature_2m")
+        val feels = h.optJSONArray("apparent_temperature")
+        val codes = h.getJSONArray("weather_code")
+        val day = h.optJSONArray("is_day")
+        val rain = h.optJSONArray("precipitation_probability")
+        val wind = h.optJSONArray("wind_speed_10m")
+        val from = now?.withMinute(0)?.withSecond(0)?.withNano(0)
+        fun num(a: org.json.JSONArray?, i: Int): Int? =
+            a?.optDouble(i)?.takeIf { !it.isNaN() }?.let { Math.round(it).toInt() }
+        return (0 until times.length()).mapNotNull { i ->
+            val t = java.time.LocalDateTime.parse(times.getString(i))
+            if (from != null && t.isBefore(from)) return@mapNotNull null
+            val c = codes.optInt(i, 0)
+            HourForecast(
+                time = t,
+                temp = num(temp, i) ?: return@mapNotNull null,
+                feelsLike = num(feels, i),
+                weather = codeToWeather(c),
+                isDay = (day?.optInt(i, 1) ?: 1) == 1,
+                condition = conditionText(c),
+                rainPct = num(rain, i),
+                wind = num(wind, i),
+            )
+        }
+    }
+
+    /** WMO weather code -> short text. */
+    private fun conditionText(code: Int): String = when (code) {
+        0 -> "Clear"
+        1 -> "Mostly clear"
+        2 -> "Partly cloudy"
+        3 -> "Overcast"
+        45, 48 -> "Fog"
+        51, 53, 55, 56, 57 -> "Drizzle"
+        61, 80 -> "Light rain"
+        63, 81 -> "Rain"
+        65, 82 -> "Heavy rain"
+        66, 67 -> "Freezing rain"
+        71, 85 -> "Light snow"
+        73 -> "Snow"
+        75, 86 -> "Heavy snow"
+        77 -> "Snow grains"
+        95 -> "Thunderstorm"
+        96, 99 -> "Thunderstorm, hail"
+        else -> "Cloudy"
     }
 
     private fun codeToWeather(code: Int): Weather = when (code) {

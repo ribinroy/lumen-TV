@@ -61,6 +61,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -120,6 +121,7 @@ import java.util.Date
 import java.util.Locale
 
 private val DEFAULT_AMBIENT = Color(0xFF2F6FB0)
+private val SCREEN_BG = Color(0xFF05070D)
 private val DESIGN_W = 960.dp
 private val DESIGN_H = 540.dp
 private const val DEMO_WEATHER = false // real weather from Open-Meteo
@@ -307,7 +309,7 @@ internal object StartupTrace {
 }
 
 /** When the user last pressed a direction / rolled the wheel — gates the nav chime. */
-private object NavInput { @Volatile var lastUserMoveAt = 0L }
+internal object NavInput { @Volatile var lastUserMoveAt = 0L }
 
 @Composable
 private fun Dashboard() {
@@ -503,18 +505,8 @@ private fun Dashboard() {
         AmbientGlow(ambient, Modifier.fillMaxSize())
         if (ui.weatherEffects) WeatherBackground(weather.weather, weather.isDay, Modifier.fillMaxSize())
 
-        Image(
-            painter = painterResource(R.drawable.lumen_logo),
-            contentDescription = "LumenTV",
-            modifier = Modifier.align(Alignment.TopStart).padding(start = NAV_AXIS - 13.dp, top = 22.dp).size(26.dp),
-        )
-        val statusText = buildString {
-            if (ui.showClock) append(clock)
-            if (ui.showWeather) weather.tempC?.let {
-                if (isNotEmpty()) append(" · ")
-                append("${it}°${weather.unit}")
-            }
-        }
+        // header: just the time (weather lives in the strip below)
+        val statusText = if (ui.showClock) clock else ""
         Row(
             Modifier.align(Alignment.TopEnd).padding(end = 36.dp, top = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -542,7 +534,7 @@ private fun Dashboard() {
         }
 
         // Masonry grid of big cards (max 3 per row). The layer spans the whole screen so a
-        // focused card's glow is never clipped; cards fade out at the top and bottom edges.
+        // focused card's glow is never clipped; the weather strip heads the same scrolling page.
         if (media.isNotEmpty()) {
             MasonryGrid(
                 media, firstPoster, cardFocus,
@@ -551,9 +543,13 @@ private fun Dashboard() {
                 onFocusItem = { railFocused = true },
                 onAmbient = { ambient = it },
                 onMove = navSound,
+                header = { WeatherHeader(ui.showWeather, weather, ctx, { railFocused = false; navSound() }, cardFocus, firstPoster) },
             )
         } else {
             EmptyState(configured, Modifier.align(Alignment.TopStart).padding(start = 70.dp, top = 150.dp))
+            Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(GRID_TOP)) {
+                WeatherHeader(ui.showWeather, weather, ctx, { railFocused = false; navSound() }, cardFocus, firstPoster)
+            }
         }
 
         notice?.let {
@@ -703,11 +699,10 @@ private fun rememberNavSound(enabled: Boolean, volume: Float): () -> Unit {
 private val GRID_LEFT = 70.dp         // clear of the closed side nav
 private val GRID_RIGHT = 40.dp
 private val GRID_GAP = 16.dp          // between columns and between cards
-private val GRID_PAD_TOP = 64.dp      // first row starts under the logo / clock
-private val GRID_TOP_FADE_FROM = 30.dp
-private val GRID_TOP_FADE_TO = 54.dp
-private val GRID_FADE_START = 482.dp  // cards begin to fade here...
-private val GRID_FADE_END = 532.dp    // ...and are gone at the bottom edge
+private val GRID_TOP = 104.dp         // the grid layer starts under the weather strip (clips there)
+private val GRID_PAD_TOP = 46.dp      // first row at 150 dp; room for the focused card's glow above it
+private val GRID_FADE_START = 378.dp  // cards begin to fade here...
+private val GRID_FADE_END = 428.dp    // ...and are gone at the bottom edge
 private val CARD_TALL = 250.dp
 private val CARD_MID = 200.dp
 private val CARD_SMALL = 150.dp
@@ -723,24 +718,44 @@ private fun cardHeight(col: Int, row: Int) = when (col) {
     else -> CARD_MID
 }
 
+/** The weather strip at the head of the page (scrolls with the cards). */
+@Composable
+private fun WeatherHeader(
+    show: Boolean, weather: WeatherState, ctx: android.content.Context,
+    onFocused: () -> Unit, cardFocus: FocusRequester, firstPoster: FocusRequester,
+) {
+    if (!show || weather.tempC == null) return
+    WeatherBand(
+        weather,
+        is24h = android.text.format.DateFormat.is24HourFormat(ctx),
+        onFocused = onFocused,
+        onLeave = { if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() } },
+        modifier = Modifier.padding(start = GRID_LEFT, top = 28.dp).width(DESIGN_W - GRID_LEFT - 165.dp),
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MasonryGrid(
     items: List<MediaItem>, firstFocus: FocusRequester, currentFocus: FocusRequester, modifier: Modifier = Modifier,
     onLongPress: (MediaItem) -> Unit, onFocusItem: (Int) -> Unit, onAmbient: (Color) -> Unit, onMove: () -> Unit,
+    header: @Composable () -> Unit = {},
 ) {
     var focusedIndex by remember { mutableStateOf(0) }
-    var armed by remember { mutableStateOf(false) } // no chime on the very first focus
-    LaunchedEffect(focusedIndex) { if (armed) onMove() else armed = true }
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    val armed = remember { booleanArrayOf(false) } // no chime on the very first focus
     val density = LocalDensity.current
     // Focus scrolling: keep the focused card fully clear of both fades, moving no more than needed.
     val spec = remember(density) {
-        val top = with(density) { (GRID_TOP_FADE_TO + 4.dp).toPx() }
-        val clearBottom = with(density) { (GRID_FADE_START - 6.dp).toPx() }
+        val top = with(density) { GRID_GAP.toPx() }
+        val clearBottom = with(density) { (GRID_TOP + GRID_FADE_START - 6.dp).toPx() }
+        val firstRow = with(density) { (GRID_TOP + GRID_PAD_TOP).toPx() }
         object : androidx.compose.foundation.gestures.BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                 val bottom = minOf(containerSize, clearBottom)
                 return when {
+                    // the weather strip or a top-row card: show the page from its very top
+                    offset + scroll.value <= firstRow + 1f -> -scroll.value.toFloat()
                     offset < top -> offset - top
                     offset + size > bottom -> minOf(offset + size - bottom, offset - top)
                     else -> 0f
@@ -748,30 +763,31 @@ private fun MasonryGrid(
             }
         }
     }
-    val fadeStart = with(density) { GRID_FADE_START.toPx() }
-    val fadeEnd = with(density) { GRID_FADE_END.toPx() }
-    val topFadeFrom = with(density) { GRID_TOP_FADE_FROM.toPx() }
-    val topFadeTo = with(density) { GRID_TOP_FADE_TO.toPx() }
+    val fadeStart = with(density) { (GRID_TOP + GRID_FADE_START).toPx() }
+    val fadeEnd = with(density) { (GRID_TOP + GRID_FADE_END).toPx() }
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec,
     ) {
-        Row(
+        // one page: the weather strip scrolls away with the cards (no top fade). Only the bottom
+        // edge fades, as a cheap gradient overlay in the background colour.
+        Column(
             modifier
-                // fade cards out under the header and at the bottom edge
-                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
                     drawRect(
                         Brush.verticalGradient(
-                            0f to Color.Transparent, topFadeFrom / size.height to Color.Transparent,
-                            topFadeTo / size.height to Color.Black,
-                            fadeStart / size.height to Color.Black, fadeEnd / size.height to Color.Transparent,
+                            0f to SCREEN_BG.copy(alpha = 0f), 1f to SCREEN_BG,
+                            startY = fadeStart, endY = fadeEnd,
                         ),
-                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                        topLeft = Offset(0f, fadeStart),
+                        size = Size(size.width, size.height - fadeStart),
                     )
                 }
-                .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                .padding(start = GRID_LEFT, end = GRID_RIGHT, top = GRID_PAD_TOP, bottom = 70.dp),
+                .verticalScroll(scroll),
+        ) {
+        Box(Modifier.fillMaxWidth().height(GRID_TOP)) { header() }
+        Row(
+            Modifier.padding(start = GRID_LEFT, end = GRID_RIGHT, top = GRID_PAD_TOP, bottom = 70.dp),
             horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
         ) {
             for (col in 0 until GRID_COLS) {
@@ -781,14 +797,20 @@ private fun MasonryGrid(
                     while (i < items.size) {
                         val index = i
                         val item = items[index]
-                        val isCurrent = index == focusedIndex.coerceAtMost(items.lastIndex)
+                        val isCurrent by remember(index, items.size) {
+                            derivedStateOf { index == focusedIndex.coerceAtMost(items.lastIndex) }
+                        }
                         androidx.compose.runtime.key(item.id) {
                             GridCard(
                                 item, cardHeight(col, row),
                                 Modifier
                                     .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
                                     .then(if (isCurrent) Modifier.focusRequester(currentFocus) else Modifier),
-                                onFocus = { focusedIndex = index; onFocusItem(index) },
+                                onFocus = {
+                                    if (focusedIndex != index) { if (armed[0]) onMove() }
+                                    armed[0] = true
+                                    focusedIndex = index; onFocusItem(index)
+                                },
                                 onAmbient = onAmbient,
                                 onLongPress = { onLongPress(item) },
                             )
@@ -798,6 +820,7 @@ private fun MasonryGrid(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -826,11 +849,7 @@ private fun GridCard(
             .onKeyEvent { e -> handleSelectKey(e.nativeKeyEvent, downAt, { downAt = it }, onClick = { launchMedia(ctx, item) }, onLongPress = onLongPress) }
             .focusable()
             // focused: a soft glow in the artwork's colour spreading around the card
-            .shadow(
-                if (focused) 26.dp else 8.dp, shape, clip = false,
-                spotColor = if (focused) cardColor else Color.Black,
-                ambientColor = if (focused) cardColor else Color.Black,
-            )
+            .then(if (focused) Modifier.shadow(26.dp, shape, clip = false, spotColor = cardColor, ambientColor = cardColor) else Modifier)
             .clip(shape)
             .background(Brush.linearGradient(listOf(cardColor, cardColor.copy(alpha = 0.45f), Color(0xFF0B0E16)))),
     ) {
@@ -1156,7 +1175,7 @@ private fun BoxScope.SideNav(
                 // keyed by package: a reordered app keeps its composable, so focus moves with it
                 androidx.compose.runtime.key(app.packageName) {
                     NavIcon(
-                        label = app.label, magnify = magnify(i), editMode = editMode,
+                        label = app.label, magnify = magnify(i), editMode = editMode, active = active,
                         icon = { Image(app.icon, app.label, Modifier.fillMaxSize()) },
                         modifier = Modifier.focusRequester(rows[i]),
                         onFocus = { f -> onRowFocus(i, f); if (f) { onFocusColor(app.color); onNav() } },
@@ -1170,7 +1189,7 @@ private fun BoxScope.SideNav(
             }
             Box(Modifier.padding(start = 4.5.dp).width(9.dp).height(1.dp).background(Color.White.copy(0.18f)))
             NavIcon(
-                label = "Launcher settings", magnify = magnify(count - 1), editMode = false,
+                label = "Launcher settings", magnify = magnify(count - 1), editMode = false, active = active,
                 icon = {
                     Box(Modifier.fillMaxSize().background(Color(0xFF2A2F3A)), contentAlignment = Alignment.Center) {
                         Txt("⚙", Color.White.copy(0.85f), 9.sp * magnify(count - 1), FontWeight.Normal)
@@ -1191,7 +1210,7 @@ private fun BoxScope.SideNav(
 /** One dock icon: size springs with its magnification; the focused one shows its name beside it. */
 @Composable
 private fun NavIcon(
-    label: String, magnify: Float, editMode: Boolean,
+    label: String, magnify: Float, editMode: Boolean, active: Boolean,
     icon: @Composable () -> Unit,
     modifier: Modifier,
     onFocus: (Boolean) -> Unit, onClick: () -> Unit, onLongPress: () -> Unit,
@@ -1202,6 +1221,9 @@ private fun NavIcon(
     val size by animateDpAsState(NAV_ICON * magnify, spring(dampingRatio = 0.72f, stiffness = 620f), label = "navSize")
     val la by animateFloatAsState(if (focused) 1f else 0f, tween(160), label = "navLabel")
     val iconShape = RoundedCornerShape(size * 0.24f)
+    // at rest the dock stays quiet: greyscale and dim; colour comes back while it has focus
+    val colour by animateFloatAsState(if (active) 1f else 0f, tween(260), label = "navColour")
+    val greyPaint = remember { androidx.compose.ui.graphics.Paint() }
     Row(
         modifier
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; onFocus(it.isFocused) } }
@@ -1223,7 +1245,16 @@ private fun NavIcon(
     ) {
         Box(
             Modifier.size(size)
-                .graphicsLayer { alpha = if (magnify > 1f) 1f else 0.78f }
+                .graphicsLayer { alpha = if (magnify > 1f) 1f else 0.5f + 0.28f * colour }
+                .drawWithContent {
+                    if (colour >= 0.999f) drawContent() else {
+                        greyPaint.colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                            androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(colour) })
+                        drawContext.canvas.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, drawContext.size), greyPaint)
+                        drawContent()
+                        drawContext.canvas.restore()
+                    }
+                }
                 .clip(iconShape)
                 .then(if (editMode && focused) Modifier.border(1.5.dp, Color(0xFF8FB9FF), iconShape) else Modifier),
         ) { icon() }
@@ -1305,7 +1336,7 @@ private fun msUntilNextHalfHour(): Long {
 }
 
 @Composable
-private fun Txt(text: String, color: Color, size: TextUnit, weight: FontWeight, modifier: Modifier = Modifier, shadow: Shadow? = null, maxLines: Int = 2) {
+internal fun Txt(text: String, color: Color, size: TextUnit, weight: FontWeight, modifier: Modifier = Modifier, shadow: Shadow? = null, maxLines: Int = 2) {
     androidx.compose.foundation.text.BasicText(
         text = text,
         modifier = modifier,

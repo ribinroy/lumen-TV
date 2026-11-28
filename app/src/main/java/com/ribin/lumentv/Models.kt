@@ -13,6 +13,24 @@ data class WeatherState(
     val tempC: Int? = null,
     val isDay: Boolean = true,
     val unit: String = "C",
+    /** "Feels like" (apparent temperature), same unit. */
+    val feelsLike: Int? = null,
+    /** Short condition text, e.g. "Light rain". */
+    val condition: String = "",
+    /** Hourly forecast from the current hour on (Open-Meteo: 7 days). */
+    val hours: List<HourForecast> = emptyList(),
+)
+
+data class HourForecast(
+    /** Local time, e.g. 2026-11-28T21:00 (the forecast location's timezone). */
+    val time: java.time.LocalDateTime,
+    val temp: Int,
+    val feelsLike: Int?,
+    val weather: Weather,
+    val isDay: Boolean,
+    val condition: String,
+    val rainPct: Int?,
+    val wind: Int?,
 )
 
 data class AppInfo(
