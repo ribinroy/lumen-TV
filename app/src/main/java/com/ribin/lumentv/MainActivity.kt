@@ -642,7 +642,7 @@ private fun BoxScope.LogoIntro(onRisen: () -> Unit, onDone: () -> Unit) {
             ),
         )
         Image(
-            painter = painterResource(R.drawable.lumen_logo),
+            painter = painterResource(R.drawable.lumentv_mark),
             contentDescription = null,
             modifier = Modifier.size(88.dp).graphicsLayer {
                 alpha = p

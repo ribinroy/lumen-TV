@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer (Android 13+): the Masonry tiles in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M29,27 h29 a5,5 0 0 1 5,5 v15 a5,5 0 0 1 -5,5 h-29 a5,5 0 0 1 -5,-5 v-15 a5,5 0 0 1 5,-5 z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M70.5,27 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v23.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-23.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M28.5,55 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v18.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-18.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M49.5,55 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v9.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-9.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M70.5,62 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v11.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-11.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+</vector>

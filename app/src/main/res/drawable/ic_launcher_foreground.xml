@@ -1,7 +1,12 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Ribin's "R / double-chevron" brand mark, white, centered in the 66dp safe zone. -->
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M27.99,30.41 L41.53,30.41 L82.72,49.94 L63.76,61.77 L84.0,77.44 L72.17,77.59 L56.21,66.61 L38.54,77.44 L24.0,77.3 L65.33,50.79 Z" />
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LumenTV "Masonry" (mock/icons): the home screen in miniature; the hero card glows in
+     LumenPlay's amber / violet / cyan. Inside the 66 dp safe zone of the 108 dp adaptive grid. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M29,24 h29 a8,8 0 0 1 8,8 v15 a8,8 0 0 1 -8,8 h-29 a8,8 0 0 1 -8,-8 v-15 a8,8 0 0 1 8,-8 z" android:fillAlpha="0.28"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="24" android:startY="27" android:endX="63" android:endY="52"><item android:offset="0" android:color="#FFFFB35C"/><item android:offset="0.55" android:color="#FF9B7BFF"/><item android:offset="1" android:color="#FF38D0E6"/></gradient></aapt:attr></path>
+    <path android:pathData="M29,27 h29 a5,5 0 0 1 5,5 v15 a5,5 0 0 1 -5,5 h-29 a5,5 0 0 1 -5,-5 v-15 a5,5 0 0 1 5,-5 z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="24" android:startY="27" android:endX="63" android:endY="52"><item android:offset="0" android:color="#FFFFB35C"/><item android:offset="0.55" android:color="#FF9B7BFF"/><item android:offset="1" android:color="#FF38D0E6"/></gradient></aapt:attr></path>
+    <path android:pathData="M29.0,27.8 h29.0 a4.2,4.2 0 0 1 4.2,4.2 v14.999999999999998 a4.2,4.2 0 0 1 -4.2,4.2 h-29.0 a4.2,4.2 0 0 1 -4.2,-4.2 v-14.999999999999998 a4.2,4.2 0 0 1 4.2,-4.2 z" android:strokeColor="#F2FFFFFF" android:strokeWidth="1.6"/>
+    <path android:fillColor="#E0FFFFFF" android:pathData="M70.5,27 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v23.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-23.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+    <path android:fillColor="#85FFFFFF" android:pathData="M28.5,55 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v18.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-18.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+    <path android:fillColor="#B3FFFFFF" android:pathData="M49.5,55 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v9.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-9.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+    <path android:fillColor="#61FFFFFF" android:pathData="M70.5,62 h9.0 a4.5,4.5 0 0 1 4.5,4.5 v11.0 a4.5,4.5 0 0 1 -4.5,4.5 h-9.0 a4.5,4.5 0 0 1 -4.5,-4.5 v-11.0 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
 </vector>

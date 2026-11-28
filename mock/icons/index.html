@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LumenTV Icon Concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Inter:wght@400;500;600&display=swap">
+<style>
+  body { margin: 0; }
+  /* Layout: a TV-dark contact sheet — one row per concept: rationale, icon, TV banner, side-bar size. */
+  :root {
+    --bg: #070a12;           /* the launcher's near-black, a touch of blue */
+    --panel: #0d1220;
+    --line: rgba(160, 180, 230, 0.12);
+    --fg: #e9edf6;
+    --muted: #8a93a6;
+    --accent: #8fb9ff;       /* LumenTV focus blue */
+    --pick: #63d6a0;
+    --display: "Manrope", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    --body: "Inter", "Segoe UI", system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { background: var(--bg); color: var(--fg); }
+  body { font-family: var(--body); font-size: 15px; line-height: 1.55; }
+  .wrap {
+    max-width: 1180px; margin: 0 auto;
+    padding-block: 48px 72px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px 40px; align-items: end; margin-bottom: 40px; }
+  h1 { font-family: var(--display); font-weight: 800; font-size: clamp(30px, 5vw, 46px); letter-spacing: -0.02em; line-height: 1.05; margin: 0 0 12px; text-wrap: balance; }
+  .lede { color: var(--muted); max-width: 62ch; margin: 0; }
+  .sibling { display: flex; gap: 14px; align-items: center; padding: 12px 16px 12px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+  .sibling small { display: block; color: var(--muted); font-size: 12px; }
+  .sibling b { font-family: var(--display); font-weight: 700; }
+
+  .concepts { display: grid; gap: 18px; }
+  .concept {
+    display: grid; grid-template-columns: minmax(0, 1.1fr) auto auto auto; gap: 28px; align-items: center;
+    padding: 22px 24px; border: 1px solid var(--line); border-radius: 20px; background: var(--panel);
+  }
+  .concept.pick { border-color: color-mix(in srgb, var(--pick) 55%, transparent); }
+  .name { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .name h2 { font-family: var(--display); font-weight: 800; font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  .tag { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--pick); border: 1px solid color-mix(in srgb, var(--pick) 50%, transparent); padding: 2px 8px; border-radius: 999px; }
+  .concept p { margin: 8px 0 0; color: var(--muted); max-width: 52ch; }
+  .concept p strong { color: var(--fg); font-weight: 600; }
+  figure { margin: 0; display: grid; gap: 8px; justify-items: center; }
+  figcaption { font-size: 11px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .icon { width: 120px; height: 120px; display: block; filter: drop-shadow(0 10px 24px rgba(0,0,0,.45)); }
+  .banner { width: 240px; max-width: 100%; height: auto; aspect-ratio: 16 / 9; display: block; border-radius: 10px; }
+  .rail { display: flex; flex-direction: column; gap: 9px; align-items: center; padding: 10px 7px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid var(--line); }
+  .rail .dot { width: 22px; height: 22px; border-radius: 6px; background: rgba(255,255,255,0.12); }
+  .rail svg { width: 22px; height: 22px; display: block; }
+  .rail svg.big { width: 40px; height: 40px; }
+
+  footer { margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--muted); display: grid; gap: 10px; max-width: 80ch; }
+  footer strong { color: var(--fg); }
+
+  @media (max-width: 980px) {
+    .concept { grid-template-columns: repeat(3, auto); justify-content: start; }
+    .concept .text { grid-column: 1 / -1; }
+  }
+  @media (max-width: 560px) {
+    header { grid-template-columns: minmax(0, 1fr); }
+    .concept { grid-template-columns: auto auto; gap: 18px; padding: 18px; }
+    .concept .banner-fig { grid-column: 1 / -1; justify-items: start; }
+    .icon { width: 96px; height: 96px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>LumenTV icon concepts</h1>
+      <p class="lede">Six marks for the launcher, to replace the personal R logo. Each is drawn on Android's 108-unit adaptive-icon grid with the mark inside the 66-unit safe zone, shown as the app icon, as the 320×180 banner that Android TV launchers display, and at side-bar size. Colours stay in LumenPlay's family: the same deep navy ground and its amber, violet and cyan.</p>
+    </div>
+    <div class="sibling" aria-label="LumenPlay's icon for comparison">
+      <svg class="icon" style="width:64px;height:64px" viewBox="0 0 108 108" data-concept="spectrum" data-kind="icon"></svg>
+      <div><small>Sibling app</small><b>LumenPlay · Spectrum</b></div>
+    </div>
+  </header>
+
+  <section class="concepts" id="concepts"></section>
+
+  <footer>
+    <div><strong>My pick: Masonry.</strong> It's the only mark that could belong to no other app: it is the home screen you see every day, hero card and all, and it reads at 22 px as "a grid of things to watch". Its glowing hero card uses LumenPlay's three colours, so the two icons sit together as a pair (Spectrum is the player, Masonry is the room).</div>
+    <div>Runner-up: <strong>Spectrum Frame</strong> if you want the two apps to look like one family at first glance. Dock Glow is the most playful, but it describes one feature rather than the app.</div>
+    <div>Next step once you pick: I generate the Android vector layers (adaptive icon foreground + background, monochrome layer, and the TV banner with the Manrope wordmark) and install it on the projector to check it in the real launcher.</div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const SPEC = ["#FFB35C", "#9B7BFF", "#38D0E6"]; // LumenPlay's amber, violet, cyan
+  let uid = 0;
+  const id = (p) => `${p}${++uid}`;
+
+  // Each mark draws in the 108-unit adaptive grid (safe zone 21..87). Returns SVG markup.
+  const marks = {
+    spectrum() {
+      const card = (x, y) => `M${x},${y} h40 a8,8 0 0 1 8,8 v22 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v-22 a8,8 0 0 1 8,-8 z`;
+      const g = id("lpg");
+      return `<defs><linearGradient id="${g}" x1="0" y1="36" x2="0" y2="74" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#D9E6FF"/></linearGradient></defs>
+        <g transform="translate(14 14) scale(.8)">
+          <path transform="rotate(-18 50 56)" fill="${SPEC[0]}" d="${card(28, 28)}"/>
+          <path transform="rotate(-9 50 56)" fill="${SPEC[1]}" d="${card(30, 30)}"/>
+          <path fill="${SPEC[2]}" d="${card(32, 32)}"/>
+          <g transform="rotate(8 50 56)"><path fill="url(#${g})" d="${card(34, 36)}"/>
+          <path fill="#141B31" d="M48.6,49.3 Q48.6,47.5 50.22,48.4 L60.84,54.28 Q62.1,55 60.84,55.72 L50.22,61.6 Q48.6,62.5 48.6,60.7 Z"/></g>
+        </g>`;
+    },
+    masonry() {
+      const g = id("mg"), b = id("mb");
+      return `<defs>
+          <linearGradient id="${g}" x1="24" y1="27" x2="62" y2="52" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${SPEC[0]}"/><stop offset=".55" stop-color="${SPEC[1]}"/><stop offset="1" stop-color="${SPEC[2]}"/></linearGradient>
+          <filter id="${b}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
+        </defs>
+        <rect x="24" y="27" width="39" height="25" rx="5" fill="url(#${g})" filter="url(#${b})" opacity=".75"/>
+        <rect x="24" y="27" width="39" height="25" rx="5" fill="url(#${g})"/>
+        <rect x="24" y="27" width="39" height="25" rx="5" fill="none" stroke="#fff" stroke-width="1.6" opacity=".95"/>
+        <rect x="66" y="27" width="18" height="32" rx="4.5" fill="#fff" opacity=".88"/>
+        <rect x="24" y="55" width="18" height="27" rx="4.5" fill="#fff" opacity=".52"/>
+        <rect x="45" y="55" width="18" height="18" rx="4.5" fill="#fff" opacity=".7"/>
+        <rect x="66" y="62" width="18" height="20" rx="4.5" fill="#fff" opacity=".38"/>`;
+    },
+    dawn() {
+      const r = id("dr"), c = id("dc");
+      return `<defs>
+          <radialGradient id="${r}" cx="54" cy="76" r="34" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFE7B8"/><stop offset=".28" stop-color="${SPEC[0]}"/><stop offset=".62" stop-color="${SPEC[1]}" stop-opacity=".75"/><stop offset="1" stop-color="${SPEC[2]}" stop-opacity="0"/></radialGradient>
+          <clipPath id="${c}"><rect x="23" y="29" width="62" height="44" rx="8"/></clipPath>
+        </defs>
+        <rect x="23" y="29" width="62" height="44" rx="8" fill="#0b1124"/>
+        <g clip-path="url(#${c})"><circle cx="54" cy="76" r="34" fill="url(#${r})"/><circle cx="54" cy="73" r="9" fill="#FFF4DE"/></g>
+        <rect x="23" y="29" width="62" height="44" rx="8" fill="none" stroke="#fff" stroke-width="3.2"/>
+        <path d="M42 82 H66" stroke="#fff" stroke-width="3.2" stroke-linecap="round" opacity=".85"/>`;
+    },
+    dock() {
+      const g = id("kg"), b = id("kb");
+      return `<defs>
+          <linearGradient id="${g}" x1="34" y1="45" x2="56" y2="67" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${SPEC[0]}"/><stop offset=".55" stop-color="${SPEC[1]}"/><stop offset="1" stop-color="${SPEC[2]}"/></linearGradient>
+          <filter id="${b}" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4"/></filter>
+        </defs>
+        <rect x="27" y="21" width="22" height="66" rx="11" fill="#fff" opacity=".08"/>
+        <rect x="33" y="25" width="10" height="10" rx="3" fill="#fff" opacity=".35"/>
+        <rect x="32" y="37.5" width="12" height="12" rx="3.5" fill="#fff" opacity=".55"/>
+        <rect x="31" y="51" width="26" height="26" rx="7" fill="url(#${g})" filter="url(#${b})" opacity=".7"/>
+        <rect x="31" y="51" width="26" height="26" rx="7" fill="url(#${g})"/>
+        <rect x="32" y="79" width="12" height="6" rx="3" fill="#fff" opacity=".4"/>
+        <rect x="61" y="58" width="24" height="12" rx="6" fill="#fff" opacity=".92"/>
+        <rect x="65" y="62.5" width="14" height="3" rx="1.5" fill="#141B31" opacity=".7"/>`;
+    },
+    beam() {
+      const g = id("bg"), c = id("bc");
+      return `<defs>
+          <linearGradient id="${g}" x1="86" y1="22" x2="30" y2="80" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#CFE0FF" stop-opacity=".45"/><stop offset="1" stop-color="#8FB9FF" stop-opacity="0"/></linearGradient>
+          <clipPath id="${c}"><rect x="22" y="30" width="64" height="46" rx="9"/></clipPath>
+        </defs>
+        <rect x="22" y="30" width="64" height="46" rx="9" fill="#0b1124"/>
+        <g clip-path="url(#${c})"><path d="M80 22 L94 34 L36 92 L18 80 Z" fill="url(#${g})"/></g>
+        <rect x="22" y="30" width="64" height="46" rx="9" fill="none" stroke="#fff" stroke-width="3" opacity=".92"/>
+        <circle cx="83" cy="27" r="5" fill="#fff"/><circle cx="83" cy="27" r="10" fill="#fff" opacity=".16"/>`;
+    },
+    home() {
+      const g = id("hg"), b = id("hb");
+      return `<defs>
+          <linearGradient id="${g}" x1="28" y1="28" x2="80" y2="82" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${SPEC[0]}"/><stop offset=".5" stop-color="${SPEC[1]}"/><stop offset="1" stop-color="${SPEC[2]}"/></linearGradient>
+          <filter id="${b}" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="5"/></filter>
+        </defs>
+        <path d="M28 52 L54 29 L80 52 V78 a4 4 0 0 1 -4 4 H32 a4 4 0 0 1 -4 -4 Z" fill="none" stroke="url(#${g})" stroke-width="5" stroke-linejoin="round"/>
+        <rect x="46" y="58" width="16" height="24" rx="3" fill="#FFF1D6" filter="url(#${b})" opacity=".9"/>
+        <rect x="46" y="58" width="16" height="24" rx="3" fill="#fff"/>`;
+    },
+    frame() {
+      const s = (x, y, c, o) => `<rect x="${x}" y="${y}" width="56" height="40" rx="8" fill="none" stroke="${c}" stroke-width="3.2" opacity="${o}"/>`;
+      return `${s(20, 26, SPEC[0], .95)}${s(24, 30, SPEC[1], .95)}${s(28, 34, SPEC[2], .95)}
+        <rect x="32" y="38" width="56" height="40" rx="8" fill="#fff"/>
+        <rect x="38" y="44" width="22" height="13" rx="3" fill="#141B31"/>
+        <rect x="63" y="44" width="19" height="13" rx="3" fill="#141B31" opacity=".55"/>
+        <rect x="38" y="60" width="13" height="12" rx="3" fill="#141B31" opacity=".55"/>
+        <rect x="54" y="60" width="28" height="12" rx="3" fill="#141B31" opacity=".35"/>`;
+    },
+  };
+
+  // The shared ground: LumenPlay's navy diagonal.
+  const ground = (w, h, r) => {
+    const g = id("gr");
+    return `<defs><linearGradient id="${g}" x1="0" y1="0" x2="${w}" y2="${h}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#141B31"/><stop offset="1" stop-color="#070A14"/></linearGradient></defs>
+      <rect width="${w}" height="${h}" rx="${r}" fill="url(#${g})"/>`;
+  };
+
+  const render = {
+    // launcher icon: adaptive icon under a squircle-ish mask (r=24 of 108)
+    icon: (m) => `${ground(108, 108, 24)}${marks[m]()}`,
+    // TV banner 320x180: mark left, wordmark right
+    banner: (m) => `${ground(320, 180, 0)}
+      <g transform="translate(2 22) scale(1.26)">${marks[m]()}</g>
+      <text x="132" y="102" font-family="Manrope, Avenir Next, Segoe UI, sans-serif" font-weight="800" font-size="34" letter-spacing="-0.6" fill="#fff">Lumen<tspan fill="#8FB9FF">TV</tspan></text>`,
+    tiny: (m) => `${ground(108, 108, 26)}${marks[m]()}`,
+  };
+
+  const concepts = [
+    { key: "masonry", name: "Masonry", pick: true,
+      text: "The new home screen in miniature: the wide <strong>hero card</strong> glowing in LumenPlay's colours, the column beside it and the masonry underneath." },
+    { key: "frame", name: "Spectrum Frame",
+      text: "LumenPlay's three coloured cards turned into <strong>screen outlines</strong>, with a launcher grid on the front screen. The closest sibling to Spectrum." },
+    { key: "dawn", name: "Dawn Screen",
+      text: "Lumen means light: a <strong>sunrise inside a TV</strong>, amber at the core fading to violet and cyan. Warm, calm, a little cinematic." },
+    { key: "dock", name: "Dock Glow",
+      text: "The <strong>side bar</strong> with its magnified, glowing icon and name tag, the launcher's signature motion caught in one frame." },
+    { key: "beam", name: "Lumen Beam",
+      text: "The most minimal: a <strong>single beam of light</strong> through a screen frame from a point in its corner. Monochrome, so it suits any wallpaper." },
+    { key: "home", name: "Home Halo",
+      text: "A launcher is the TV's home: a <strong>house outlined in the spectrum</strong> with a lit doorway. The friendliest of the six, and the most literal." },
+  ];
+
+  const svg = (kind, key, cls, vb) => {
+    const vbx = vb || (kind === "banner" ? "0 0 320 180" : "0 0 108 108");
+    return `<svg class="${cls}" viewBox="${vbx}" role="img" aria-label="${key} ${kind}">${render[kind](key)}</svg>`;
+  };
+
+  document.querySelector('[data-concept="spectrum"]').innerHTML = render.icon("spectrum");
+
+  document.getElementById("concepts").innerHTML = concepts.map((c) => `
+    <article class="concept${c.pick ? " pick" : ""}">
+      <div class="text">
+        <div class="name"><h2>${c.name}</h2>${c.pick ? '<span class="tag">Recommended</span>' : ""}</div>
+        <p>${c.text}</p>
+      </div>
+      <figure>${svg("icon", c.key, "icon")}<figcaption>App icon</figcaption></figure>
+      <figure class="banner-fig">${svg("banner", c.key, "banner")}<figcaption>TV banner 320×180</figcaption></figure>
+      <figure>
+        <div class="rail"><span class="dot"></span>${svg("tiny", c.key, "")}<span class="dot"></span>${svg("tiny", c.key, "big")}</div>
+        <figcaption>22 · 40 px</figcaption>
+      </figure>
+    </article>`).join("");
+})();
+</script>
+
+</body>
+</html>

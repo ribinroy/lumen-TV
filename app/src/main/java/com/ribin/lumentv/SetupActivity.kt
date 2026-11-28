@@ -218,7 +218,7 @@ private fun SetupScreen(onDone: () -> Unit) {
             spring(dampingRatio = 0.8f, stiffness = 500f), label = "bar",
         )
         Box(Modifier.fillMaxHeight().width(232.dp)) {
-            Image(painterResource(R.drawable.lumen_logo), null, Modifier.offset(36.dp, 26.dp).size(24.dp))
+            Image(painterResource(R.drawable.lumentv_mark), null, Modifier.offset(36.dp, 26.dp).size(24.dp))
             T("Media servers", 24.sp, FontWeight.ExtraBold, Color.White, Modifier.offset(36.dp, 76.dp))
             T("Sources for Continue Watching", 11.5.sp, FontWeight.Medium, Muted, Modifier.offset(36.dp, 112.dp))
             Box(
