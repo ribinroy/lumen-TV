@@ -3,9 +3,10 @@
 How to build a signed APK of LumenTV and publish it as a GitHub Release that the
 in-app updater can find.
 
-**Repos:** the code lives in the **private** repo `ribinroy/lumen-TV`. Signed APKs are
-published to the **public** repo `ribinroy/lumen-TV-releases` (releases only, no code).
-The app's updater reads `https://api.github.com/repos/ribinroy/lumen-TV-releases/releases/latest`
+**Repo:** code and releases live in one **public** repo, `ribinroy/lumen-TV`: CI publishes each
+signed APK as a GitHub Release here. (Until installs ≤ 0.6.2 have updated, CI also copies each
+release to the old `ribinroy/lumen-TV-releases`, which those versions still read.)
+The app's updater reads `https://api.github.com/repos/ribinroy/lumen-TV/releases/latest`
 unauthenticated — no token ever lives on the device. The repo name is a single constant:
 `UPDATE_REPO` in [`app/build.gradle.kts`](app/build.gradle.kts).
 
@@ -24,7 +25,7 @@ git push origin v0.4.2
 Optional: also set `version.properties` to the same version (e.g. `0.4.2` / `402`) so local
 builds report it — CI doesn't need it.
 
-The release appears at `https://github.com/ribinroy/lumen-TV-releases/releases` with one
+The release appears at `https://github.com/ribinroy/lumen-TV/releases` with one
 asset, `lumentv-<version>.apk`. Installed LumenTV builds see it within a day (or right
 away via Settings → About → Check for updates).
 
@@ -168,7 +169,7 @@ one APK per release.
   under the clock). The first time, Android asks to allow **Install unknown apps** for
   LumenTV — the updater deep-links to that screen.
 - **Downloader app:** enter
-  `https://github.com/ribinroy/lumen-TV-releases/releases/latest/download/lumentv-<version>.apk`.
+  `https://github.com/ribinroy/lumen-TV/releases/latest/download/lumentv-<version>.apk`.
 - **adb:** `adb install -r lumentv-<version>.apk`.
 
 > **Signing caveat:** Android only installs an update signed with the *same* key as the

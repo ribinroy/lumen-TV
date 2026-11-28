@@ -1,9 +1,9 @@
 name: Release
 
 # Two jobs:
-#   * release        — on a pushed "v*" tag: builds a SIGNED release APK and publishes
-#                      it as a GitHub Release in the PUBLIC repo ribinroy/lumen-TV-releases
-#                      (this code repo stays private; the in-app updater reads the public one).
+#   * release        — on a pushed "v*" tag: builds a SIGNED release APK and publishes it
+#                      as a GitHub Release in THIS public repo (the in-app updater reads it);
+#                      during the transition also in the old ribinroy/lumen-TV-releases.
 #   * debug-artifact — on every push to main: builds a debug APK and uploads it as a
 #                      workflow artifact (convenience, no release created).
 #
@@ -17,7 +17,8 @@ on:
       - main
 
 # Least privilege: nothing here writes to this repo. Publishing to the releases repo
-# uses the RELEASES_TOKEN secret (fine-grained PAT scoped to that repo only).
+# uses the RELEASES_TOKEN secret (fine-grained PAT scoped to that repo only). Releases now
+# live in this (public) repo; the old repo only gets copies during the transition.
 permissions:
   contents: read
 
@@ -32,7 +33,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # the release is published in THIS repo (public) with GITHUB_TOKEN
     steps:
       - name: Check required secrets
         env:
@@ -40,10 +41,9 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           missing=""
-          for s in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD RELEASES_TOKEN; do
+          for s in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!s}" ]; then missing="$missing $s"; fi
           done
           if [ -n "$missing" ]; then
@@ -108,7 +108,21 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk "lumentv-${VERSION_NAME}.apk"
 
-      - name: Publish release to the public releases repo
+      - name: Publish the release in this repo
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: LumenTV ${{ steps.version.outputs.version_name }}
+          files: lumentv-${{ steps.version.outputs.version_name }}.apk
+          fail_on_unmatched_files: true
+
+      # Transition: installs up to 0.6.2 check ribinroy/lumen-TV-releases for updates, so the
+      # release that moves the updater here is published there too. Skipped once the
+      # RELEASES_TOKEN secret is removed (then the old repo can be archived).
+      - name: Also publish to the old releases repo (transition)
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        if: env.RELEASES_TOKEN != ''
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           repository: ${{ env.RELEASES_REPO }}

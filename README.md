@@ -30,7 +30,7 @@ and live weather in the background.
 2. Allow it to install apps: **Settings → Apps → Security & restrictions** (on some devices
    **Device Preferences → Security**) → **Unknown sources** → turn on **Downloader**.
 3. Open Downloader and enter the APK link from the
-   [latest release](https://github.com/ribinroy/lumen-TV-releases/releases/latest) (`lumentv-<version>.apk`).
+   [latest release](https://github.com/ribinroy/lumen-TV/releases/latest) (`lumentv-<version>.apk`).
    Tip: make a short link (e.g. bit.ly) first — much easier to type with a remote.
 4. Install, then open LumenTV.
 5. Press **Home** and choose **LumenTV** as the home app. If LumenPlay is installed and signed in,

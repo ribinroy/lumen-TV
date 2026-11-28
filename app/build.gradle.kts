@@ -61,9 +61,9 @@ android {
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersionName
-        // Public repo the in-app updater checks for releases (owner/repo). The code repo
-        // stays private; CI publishes signed APKs here (see RELEASING.md).
-        buildConfigField("String", "UPDATE_REPO", "\"ribinroy/lumen-TV-releases\"")
+        // Public repo the in-app updater checks for releases (owner/repo): this repo — CI
+        // publishes signed APKs as its GitHub Releases (see RELEASING.md).
+        buildConfigField("String", "UPDATE_REPO", "\"ribinroy/lumen-TV\"")
         // Debug demo mode (fictional Continue Watching for README screenshots); never in release.
         buildConfigField("boolean", "DEMO_MODE", "false")
     }
