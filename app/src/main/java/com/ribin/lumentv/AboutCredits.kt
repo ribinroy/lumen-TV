@@ -52,24 +52,24 @@ private const val SITE_URL = "https://ribinroy.com"
 
 private val Muted = Color(0xFF8A93A6)
 private val Accent = Color(0xFF8FB9FF)
-private val CardBg = Color(0x0FFFFFFF)
+private val CardBg = Color(0x0AFFFFFF)
 private val CardFocusedBg = Color(0x1FFFFFFF)
-private val BorderC = Color(0x1AFFFFFF)
+private val BorderC = Color(0x12FFFFFF)
 
 /** One credit row: logo, "Built by Ribin Roy", both links, and a single QR to the site. */
 @Composable
 internal fun CreditRow() {
     val context = LocalContext.current
     CreditCard(onClick = { browserIntent(context, SITE_URL)?.let { runCatching { context.startActivity(it) } } }) {
-        Image(painterResource(R.drawable.lumen_logo), contentDescription = null, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(16.dp))
+        Image(painterResource(R.drawable.lumen_logo), contentDescription = null, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Label("Built by Ribin Roy", 17.sp, FontWeight.SemiBold, Color.White)
-            Spacer(Modifier.height(3.dp))
-            Label("ribinroy.com  ·  github.com/ribinroy", 13.sp, FontWeight.Normal, Muted)
+            Label("Built by Ribin Roy", 13.sp, FontWeight.SemiBold, Color.White)
+            Spacer(Modifier.height(2.dp))
+            Label("ribinroy.com  ·  github.com/ribinroy", 10.5.sp, FontWeight.Medium, Muted)
         }
         Spacer(Modifier.width(16.dp))
-        QrCode(SITE_URL, 56.dp)
+        QrCode(SITE_URL, 48.dp)
     }
 }
 
@@ -114,7 +114,7 @@ private fun encodeQr(text: String): BitMatrix? = runCatching {
 private fun CreditCard(onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
@@ -126,7 +126,7 @@ private fun CreditCard(onClick: () -> Unit, content: @Composable androidx.compos
             }
             .background(if (focused) CardFocusedBg else CardBg, shape)
             .border(if (focused) 2.dp else 1.dp, if (focused) Accent else BorderC, shape)
-            .padding(horizontal = 22.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )

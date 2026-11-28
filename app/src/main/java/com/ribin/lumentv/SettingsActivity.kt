@@ -12,6 +12,19 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,9 +92,9 @@ class SettingsActivity : ComponentActivity() {
 private val Accent = Color(0xFF8FB9FF)
 private val OnColor = Color(0xFF63D6A0)
 private val Muted = Color(0xFF8A93A6)
-private val CardBg = Color(0x0FFFFFFF)
+private val CardBg = Color(0x0AFFFFFF)
 private val CardFocusedBg = Color(0x1FFFFFFF)
-private val BorderC = Color(0x1AFFFFFF)
+private val BorderC = Color(0x12FFFFFF)
 
 private data class AppEntry(
     val packageName: String,
@@ -89,6 +102,20 @@ private data class AppEntry(
     val icon: ImageBitmap?,
 )
 
+/** Settings sections (left nav), same model as LumenPlay's settings. */
+private enum class Section(val title: String, val subtitle: String) {
+    DISPLAY("Display", "What the home screen shows."),
+    SOUND("Sound", "The soft chime when you move around."),
+    MEDIA("Media", "Plex and Jellyfin for Continue Watching."),
+    DEVICE("Device", "Screensaver and standby timers of this device."),
+    APPS("Apps", "Hide apps or reorder them in the side bar."),
+    ABOUT("About", "Version, updates and who made LumenTV."),
+}
+
+private val NAV_TOP = 153.dp
+private val NAV_PITCH = 38.dp
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SettingsScreen() {
     val context = LocalContext.current
@@ -98,7 +125,6 @@ private fun SettingsScreen() {
     val apps by produceState<List<AppEntry>?>(initialValue = null) {
         value = withContext(Dispatchers.IO) { loadLauncherApps(context) }
     }
-
     val orderedApps = remember(apps, settings.appOrder) {
         val list = apps ?: emptyList()
         val byPkg = list.associateBy { it.packageName }
@@ -107,108 +133,226 @@ private fun SettingsScreen() {
         ordered + remainder
     }
 
+    val sections = remember { Section.entries.toList() }
+    var selected by remember { mutableStateOf(Section.DISPLAY) }
+    var contentFocused by remember { mutableStateOf(false) }
+    val navReq = remember { sections.associateWith { FocusRequester() } }
+    val firstRow = remember { FocusRequester() } // entering a section always starts at its top row
+    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { navReq.getValue(selected).requestFocus() } }
+    val activity = context as? android.app.Activity
+    androidx.activity.compose.BackHandler(enabled = contentFocused) { runCatching { navReq.getValue(selected).requestFocus() } }
+    androidx.activity.compose.BackHandler(enabled = !contentFocused) { activity?.finish() }
+
     Box(
         Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF0B0F18), Color(0xFF070A11), Color(0xFF04060B)),
-                ),
-            ),
+            .background(Brush.verticalGradient(0f to Color(0xFF0B0F18), 0.55f to Color(0xFF070A11), 1f to Color(0xFF04060B)))
+            .drawBehind {
+                drawRect(
+                    Brush.radialGradient(
+                        0f to Color(0x472F6FB0), 0.35f to Color(0x2E2F6FB0), 0.65f to Color(0x122F6FB0), 1f to Color.Transparent,
+                        center = Offset(160.dp.toPx(), 60.dp.toPx()), radius = 380.dp.toPx(),
+                    ),
+                )
+            },
     ) {
-        LazyColumn(
-            modifier = Modifier
+        // ---- left: logo, title, section nav, version
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val idx = sections.indexOf(selected)
+        val barY by animateFloatAsState(
+            with(density) { (NAV_TOP + NAV_PITCH * idx + 9.dp).toPx() },
+            spring(dampingRatio = 0.8f, stiffness = 500f), label = "bar",
+        )
+        Box(Modifier.fillMaxHeight().width(232.dp)) {
+            Image(painterResource(R.drawable.lumen_logo), null, Modifier.offset(36.dp, 26.dp).size(24.dp))
+            T("Settings", 26.sp, FontWeight.ExtraBold, Color.White, Modifier.offset(36.dp, 74.dp))
+            T("LumenTV preferences", 11.5.sp, FontWeight.Medium, Muted, Modifier.offset(36.dp, 112.dp))
+            Box(
+                Modifier.offset(24.dp, 0.dp).size(3.dp, 16.dp)
+                    .graphicsLayer { translationY = barY }
+                    .background(Accent, RoundedCornerShape(2.dp)),
+            )
+            Column(
+                Modifier.offset(36.dp, NAV_TOP).width(184.dp)
+                    .focusProperties { enter = { navReq.getValue(selected) } }
+                    .focusGroup(),
+            ) {
+                sections.forEach { s ->
+                    NavItem(s, s == selected, navReq.getValue(s)) { selected = s }
+                }
+            }
+            T("LumenTV ${Updater.currentVersion}", 10.sp, FontWeight.SemiBold, Color(0x998A93A6), Modifier.offset(36.dp, 503.dp))
+        }
+
+        // ---- right: the selected section
+        Column(
+            Modifier
+                .padding(start = 252.dp, end = 40.dp, top = 72.dp)
                 .fillMaxSize()
-                .padding(horizontal = 64.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 48.dp, bottom = 56.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .onFocusChanged { contentFocused = it.hasFocus }
+                .focusProperties {
+                    enter = { firstRow }
+                    exit = { dir ->
+                        when (dir) {
+                            androidx.compose.ui.focus.FocusDirection.Left -> navReq.getValue(selected)
+                            androidx.compose.ui.focus.FocusDirection.Right,
+                            androidx.compose.ui.focus.FocusDirection.Up,
+                            androidx.compose.ui.focus.FocusDirection.Down -> FocusRequester.Cancel
+                            else -> FocusRequester.Default
+                        }
+                    }
+                }
+                .focusGroup(),
         ) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(R.drawable.lumen_logo),
-                        contentDescription = null,
-                        modifier = Modifier.size(30.dp),
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    T("Settings", 32.sp, FontWeight.ExtraBold)
-                }
-                T("LumenTV preferences", 14.sp, FontWeight.Medium, Muted, Modifier.padding(start = 46.dp, top = 2.dp))
-                Spacer(Modifier.height(26.dp))
-                SectionLabel("Display")
-            }
-
-            item {
-                ToggleRow("Show clock", "Time in the top-right corner", settings.showClock) {
-                    scope.launch { UiPrefs.setShowClock(context, it) }
-                }
-            }
-            item {
-                ToggleRow("Show weather", "Temperature on the dashboard", settings.showWeather) {
-                    scope.launch { UiPrefs.setShowWeather(context, it) }
-                }
-            }
-            item {
-                ToggleRow("Weather animations", "Animated background effects", settings.weatherEffects) {
-                    scope.launch { UiPrefs.setWeatherEffects(context, it) }
-                }
-            }
-            item {
-                ToggleRow("Fahrenheit", "Show temperature in °F instead of °C", settings.tempUnit == "F") {
-                    scope.launch { UiPrefs.setTempUnit(context, if (it) "F" else "C") }
-                }
-            }
-
-            item {
-                Spacer(Modifier.height(22.dp))
-                SectionLabel("Sound")
-            }
-            item {
-                ToggleRow("Navigation sound", "Soft chime when moving between items", settings.navSound) {
-                    scope.launch { UiPrefs.setNavSound(context, it) }
-                }
-            }
-            item { SoundVolumeRow(enabled = settings.navSound, level = settings.navSoundLevel) }
-
-            item {
-                Spacer(Modifier.height(22.dp))
-                SectionLabel("Connections")
-            }
-            item { MediaServerRows() }
-
-            item {
-                Spacer(Modifier.height(22.dp))
-                SectionLabel("Device")
-            }
-            item { SleepTimeoutRow() }
-
-            item {
-                Spacer(Modifier.height(22.dp))
-                SectionLabel("Apps")
-                T("Hide apps or reorder them in the dock", 13.sp, FontWeight.Normal, Muted, Modifier.padding(start = 2.dp, top = 2.dp, bottom = 8.dp))
-            }
-
-            when {
-                apps == null -> item { T("Loading apps…", 14.sp, FontWeight.Normal, Muted) }
-                orderedApps.isEmpty() -> item { T("No launchable apps found.", 14.sp, FontWeight.Normal, Muted) }
-                else -> items(orderedApps, key = { it.packageName }) { app ->
-                    val hidden = app.packageName in settings.hiddenApps
-                    AppRow(
-                        app = app,
-                        hidden = hidden,
-                        onToggleHidden = { scope.launch { UiPrefs.toggleHidden(context, app.packageName) } },
-                        onMove = { up -> moveWithSeed(scope, context, orderedApps, app.packageName, up) },
-                    )
+            T(selected.title, 20.sp, FontWeight.ExtraBold)
+            T(selected.subtitle, 11.5.sp, FontWeight.Medium, Muted, Modifier.padding(top = 3.dp))
+            androidx.compose.runtime.key(selected) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 40.dp, start = 4.dp, end = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (selected) {
+                        Section.DISPLAY -> {
+                            item { Box(Modifier.focusRequester(firstRow)) {
+                                ToggleRow("Show clock", "Time in the top-right corner", settings.showClock) {
+                                    scope.launch { UiPrefs.setShowClock(context, it) }
+                                }
+                            } }
+                            item {
+                                ToggleRow("Show weather", "Weather and the hourly forecast at the top of Home", settings.showWeather) {
+                                    scope.launch { UiPrefs.setShowWeather(context, it) }
+                                }
+                            }
+                            item {
+                                ToggleRow("Weather animations", "Animated background effects", settings.weatherEffects) {
+                                    scope.launch { UiPrefs.setWeatherEffects(context, it) }
+                                }
+                            }
+                            item {
+                                ToggleRow("Fahrenheit", "Show temperature in °F instead of °C", settings.tempUnit == "F") {
+                                    scope.launch { UiPrefs.setTempUnit(context, if (it) "F" else "C") }
+                                }
+                            }
+                        }
+                        Section.SOUND -> {
+                            item { Box(Modifier.focusRequester(firstRow)) {
+                                ToggleRow("Navigation sound", "Soft chime when moving between items", settings.navSound) {
+                                    scope.launch { UiPrefs.setNavSound(context, it) }
+                                }
+                            } }
+                            item { SoundVolumeRow(enabled = settings.navSound, level = settings.navSoundLevel) }
+                        }
+                        Section.MEDIA -> item { Box(Modifier.focusRequester(firstRow)) { MediaServerRows() } }
+                        Section.DEVICE -> {
+                            item { Box(Modifier.focusRequester(firstRow)) { ScreensaverRow() } }
+                            item { SleepTimeoutRow() }
+                        }
+                        Section.APPS -> when {
+                            apps == null -> item { T("Loading apps…", 11.5.sp, FontWeight.Medium, Muted) }
+                            orderedApps.isEmpty() -> item { T("No launchable apps found.", 11.5.sp, FontWeight.Medium, Muted) }
+                            else -> items(orderedApps, key = { it.packageName }) { app ->
+                                val hidden = app.packageName in settings.hiddenApps
+                                Box(if (app.packageName == orderedApps.first().packageName) Modifier.focusRequester(firstRow) else Modifier) { AppRow(
+                                    app = app,
+                                    hidden = hidden,
+                                    onToggleHidden = { scope.launch { UiPrefs.toggleHidden(context, app.packageName) } },
+                                    onMove = { up -> moveWithSeed(scope, context, orderedApps, app.packageName, up) },
+                                ) }
+                            }
+                        }
+                        Section.ABOUT -> {
+                            item { Box(Modifier.focusRequester(firstRow)) { UpdateRow() } }
+                            item { CreditRow() }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
 
-            // About stays last, below the (long) Apps list
-            item {
-                Spacer(Modifier.height(22.dp))
-                SectionLabel("About")
+/** One section in the left nav: moving onto it shows that section; Right / OK enters it. */
+@Composable
+private fun NavItem(section: Section, selected: Boolean, req: FocusRequester, onFocus: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val ring by animateFloatAsState(if (focused) 1f else 0f, androidx.compose.animation.core.tween(120), label = "ring")
+    val sel by animateFloatAsState(if (selected) 1f else 0f, androidx.compose.animation.core.tween(120), label = "sel")
+    val fg = if (selected || focused) Color.White else Color(0x8CEEF1F6)
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    Row(
+        Modifier
+            .padding(bottom = 4.dp)
+            .focusRequester(req)
+            .onFocusChanged { val f = it.isFocused; if (f && !focused) onFocus(); focused = f }
+            .onKeyEvent { e ->
+                val ev = e.nativeKeyEvent
+                val ok = ev.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.keyCode == KeyEvent.KEYCODE_ENTER
+                when {
+                    !ok -> false
+                    // move on key-UP: moving on key-down would hand the matching key-up to the
+                    // row that just took focus, and that row would treat it as a click
+                    ev.action == KeyEvent.ACTION_UP -> { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Right); true }
+                    else -> true
+                }
             }
-            item { UpdateRow() }
-            item { CreditRow() }
+            .focusable()
+            .fillMaxWidth()
+            .height(34.dp)
+            .drawBehind {
+                if (sel + ring <= 0.001f) return@drawBehind
+                val cr = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
+                drawRoundRect(Color.White.copy(alpha = 0.07f * sel + 0.05f * ring), cornerRadius = cr)
+                val w = (1f + ring).dp.toPx()
+                drawRoundRect(
+                    androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.06f * sel), Accent, ring),
+                    topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(cr.x - w / 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                )
+            }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(15.dp)) { drawSectionIcon(section, fg.copy(alpha = fg.alpha * 0.85f)) }
+        T(section.title, 13.sp, FontWeight.SemiBold, fg, Modifier.padding(start = 10.dp))
+    }
+}
+
+/** Minimal stroke icons for the nav (drawn, no assets) — LumenPlay's set. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSectionIcon(s: Section, c: Color) {
+    val u = size.width / 16f
+    val st = androidx.compose.ui.graphics.drawscope.Stroke(1.4f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    fun rr(x: Float, y: Float, w: Float, h: Float, r: Float = 2f) =
+        drawRoundRect(c, Offset(x * u, y * u), Size(w * u, h * u), androidx.compose.ui.geometry.CornerRadius(r * u), style = st)
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+        drawLine(c, Offset(x1 * u, y1 * u), Offset(x2 * u, y2 * u), 1.4f * u, androidx.compose.ui.graphics.StrokeCap.Round)
+    when (s) {
+        Section.DISPLAY -> { rr(1.5f, 2f, 13f, 9f); line(5f, 14f, 11f, 14f) }
+        Section.SOUND -> {
+            drawPath(
+                androidx.compose.ui.graphics.Path().apply {
+                    moveTo(1.5f * u, 6f * u); lineTo(4.5f * u, 6f * u); lineTo(8f * u, 3f * u); lineTo(8f * u, 13f * u)
+                    lineTo(4.5f * u, 10f * u); lineTo(1.5f * u, 10f * u); close()
+                },
+                c, style = st,
+            )
+            drawArc(c, -50f, 100f, false, Offset(7f * u, 5f * u), Size(6f * u, 6f * u), style = st)
+            drawArc(c, -50f, 100f, false, Offset(6.5f * u, 2.5f * u), Size(9f * u, 11f * u), style = st)
+        }
+        Section.MEDIA -> {
+            rr(2f, 2.5f, 12f, 4.5f); rr(2f, 9f, 12f, 4.5f)
+            drawCircle(c, 0.8f * u, Offset(4.5f * u, 4.75f * u)); drawCircle(c, 0.8f * u, Offset(4.5f * u, 11.25f * u))
+        }
+        Section.DEVICE -> {
+            drawArc(c, -60f, 300f, false, Offset(2.5f * u, 3f * u), Size(11f * u, 11f * u), style = st)
+            line(8f, 1.8f, 8f, 7.5f)
+        }
+        Section.APPS -> { rr(2f, 2f, 5f, 5f, 1.5f); rr(9f, 2f, 5f, 5f, 1.5f); rr(2f, 9f, 5f, 5f, 1.5f); rr(9f, 9f, 5f, 5f, 1.5f) }
+        Section.ABOUT -> {
+            drawCircle(c, 6.5f * u, Offset(8f * u, 8f * u), style = st)
+            line(8f, 7.3f, 8f, 11.5f)
+            drawCircle(c, 0.9f * u, Offset(8f * u, 4.9f * u))
         }
     }
 }
@@ -228,11 +372,6 @@ private fun moveWithSeed(
     }
 }
 
-@Composable
-private fun SectionLabel(text: String) {
-    T(text.uppercase(), 12.sp, FontWeight.Bold, Accent, Modifier.padding(start = 2.dp, bottom = 10.dp))
-}
-
 /** A glassy card row that is focusable and fires onClick on DPAD-center / Enter. */
 @Composable
 private fun CardRow(
@@ -242,10 +381,11 @@ private fun CardRow(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) 1.012f else 1f, spring(dampingRatio = 0.75f, stiffness = 900f), label = "s")
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 40.dp)
             .scale(scale)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .onKeyEvent { e ->
@@ -257,7 +397,7 @@ private fun CardRow(
             }
             .background(if (focused) CardFocusedBg else CardBg, shape)
             .border(if (focused) 2.dp else 1.dp, if (focused) Accent else BorderC, shape)
-            .padding(horizontal = 22.dp, vertical = 18.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
@@ -267,11 +407,11 @@ private fun CardRow(
 private fun ToggleRow(title: String, subtitle: String, value: Boolean, onChange: (Boolean) -> Unit) {
     CardRow(onClick = { onChange(!value) }) {
         Column(Modifier.weight(1f)) {
-            T(title, 17.sp, FontWeight.SemiBold)
-            Spacer(Modifier.height(3.dp))
-            T(subtitle, 13.sp, FontWeight.Normal, Muted)
+            T(title, 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            T(subtitle, 10.5.sp, FontWeight.Medium, Muted)
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(12.dp))
         TogglePill(value)
     }
 }
@@ -280,11 +420,11 @@ private fun ToggleRow(title: String, subtitle: String, value: Boolean, onChange:
 private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
     CardRow(onClick = onClick) {
         Column(Modifier.weight(1f)) {
-            T(title, 17.sp, FontWeight.SemiBold)
-            Spacer(Modifier.height(3.dp))
-            T(subtitle, 13.sp, FontWeight.Normal, Muted)
+            T(title, 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            T(subtitle, 10.5.sp, FontWeight.Medium, Muted)
         }
-        T("›", 26.sp, FontWeight.Normal, Muted)
+        T("›", 16.sp, FontWeight.Medium, Muted)
     }
 }
 
@@ -371,9 +511,51 @@ private fun SleepTimeoutRow() {
         if (!denied) ms = next.second
     }) {
         Column(Modifier.weight(1f)) {
-            T("Turn off device after", 17.sp, FontWeight.SemiBold)
-            Spacer(Modifier.height(3.dp))
-            T(subtitle, 13.sp, FontWeight.Normal, Muted)
+            T("Turn off device after", 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            T(subtitle, 10.5.sp, FontWeight.Medium, Muted)
+        }
+        Spacer(Modifier.width(16.dp))
+        ValuePill(label)
+    }
+}
+
+// Screensaver start presets (Settings.System "screen_off_timeout"): label -> ms.
+private val SCREENSAVER_PRESETS: List<Pair<String, Int>> = listOf(
+    "2 min" to 120_000,
+    "5 min" to 300_000,
+    "10 min" to 600_000,
+    "15 min" to 900_000,
+    "30 min" to 1_800_000,
+    "1 hour" to 3_600_000,
+)
+
+private fun readScreensaverTimeout(context: Context): Int =
+    runCatching { Settings.System.getInt(context.contentResolver, "screen_off_timeout") }.getOrDefault(300_000)
+
+/** "Start screensaver after": cycles presets and writes the system idle delay. */
+@Composable
+private fun ScreensaverRow() {
+    val context = LocalContext.current
+    var ms by remember { mutableStateOf(readScreensaverTimeout(context)) }
+    var denied by remember { mutableStateOf(false) }
+    val label = SCREENSAVER_PRESETS.minByOrNull { kotlin.math.abs(it.second.toLong() - ms) }!!.first
+    CardRow(onClick = {
+        val i = SCREENSAVER_PRESETS.indexOfFirst { it.first == label }
+        val next = SCREENSAVER_PRESETS[(i + 1) % SCREENSAVER_PRESETS.size]
+        val ok = runCatching { Settings.System.putInt(context.contentResolver, "screen_off_timeout", next.second) }
+            .onFailure { Log.w("SettingsActivity", "screen_off_timeout write failed", it) }
+            .getOrDefault(false)
+        denied = !ok
+        if (ok) ms = next.second
+    }) {
+        Column(Modifier.weight(1f)) {
+            T("Start screensaver after", 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            T(
+                if (denied) "Can't change it — grant permission via adb" else "Screensaver starts after $label without a key press",
+                10.5.sp, FontWeight.Medium, Muted,
+            )
         }
         Spacer(Modifier.width(16.dp))
         ValuePill(label)
@@ -427,11 +609,11 @@ private fun MediaServerRows() {
                 }
             }) {
                 Column(Modifier.weight(1f)) {
-                    T(if (linked) "Connected via LumenPlay" else "LumenPlay", 17.sp, FontWeight.SemiBold)
+                    T(if (linked) "Connected via LumenPlay" else "LumenPlay", 13.sp, FontWeight.SemiBold)
                     Spacer(Modifier.height(3.dp))
                     T(
                         linkMsg ?: if (linked) "Servers signed in to LumenPlay are used here too" else "Use the servers signed in to LumenPlay",
-                        13.sp, FontWeight.Normal, Muted,
+                        10.5.sp, FontWeight.Medium, Muted,
                     )
                 }
                 Spacer(Modifier.width(16.dp))
@@ -453,11 +635,11 @@ private fun OpenInRow() {
         scope.launch { UiPrefs.setOpenIn(context, if (inPlay) OPEN_IN_SERVER_APP else OPEN_IN_LUMENPLAY) }
     }) {
         Column(Modifier.weight(1f)) {
-            T("Open titles in", 17.sp, FontWeight.SemiBold)
-            Spacer(Modifier.height(3.dp))
+            T("Open titles in", 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
             T(
                 if (inPlay) "Continue Watching resumes in LumenPlay" else "Continue Watching opens the Plex / Jellyfin app",
-                13.sp, FontWeight.Normal, Muted,
+                10.5.sp, FontWeight.Medium, Muted,
             )
         }
         Spacer(Modifier.width(16.dp))
@@ -474,9 +656,9 @@ private fun UpdateRow() {
     val busy = state is Updater.State.Checking || state is Updater.State.Downloading || state is Updater.State.Installing
     CardRow(onClick = { if (!busy) scope.launch { Updater.primaryAction(context) } }) {
         Column(Modifier.weight(1f)) {
-            T("Check for updates", 17.sp, FontWeight.SemiBold)
-            Spacer(Modifier.height(3.dp))
-            T(Updater.describe(state), 13.sp, FontWeight.Normal, Muted)
+            T("Check for updates", 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            T(Updater.describe(state), 10.5.sp, FontWeight.Medium, Muted)
         }
         Spacer(Modifier.width(16.dp))
         ValuePill("v${Updater.currentVersion}")
@@ -505,9 +687,9 @@ private fun SoundVolumeRow(enabled: Boolean, level: String) {
         scope.launch { UiPrefs.setNavSoundLevel(context, next) }
     }) {
         Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.5f)) {
-            T("Sound volume", 17.sp, FontWeight.SemiBold)
-            Spacer(Modifier.height(3.dp))
-            T(if (enabled) "Loudness of the navigation chime" else "Navigation sound is off", 13.sp, FontWeight.Normal, Muted)
+            T("Sound volume", 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            T(if (enabled) "Loudness of the navigation chime" else "Navigation sound is off", 10.5.sp, FontWeight.Medium, Muted)
         }
         Spacer(Modifier.width(16.dp))
         ValuePill(label)
@@ -518,28 +700,32 @@ private fun SoundVolumeRow(enabled: Boolean, level: String) {
 private fun ValuePill(label: String) {
     Box(
         Modifier
-            .background(Color(0x14FFFFFF), RoundedCornerShape(10.dp))
-            .border(1.dp, BorderC, RoundedCornerShape(10.dp))
-            .padding(horizontal = 18.dp, vertical = 9.dp),
+            .height(26.dp)
+            .background(Color(0x14FFFFFF), RoundedCornerShape(9.dp))
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(9.dp))
+            .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
-        T(label, 14.sp, FontWeight.SemiBold, Accent)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T(label, 11.5.sp, FontWeight.Bold, Accent)
+            T("›", 14.sp, FontWeight.Bold, Muted, Modifier.padding(start = 6.dp))
+        }
     }
 }
 
 @Composable
 private fun AppRow(app: AppEntry, hidden: Boolean, onToggleHidden: () -> Unit, onMove: (up: Boolean) -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(CardBg, shape)
             .border(1.dp, BorderC, shape)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).alpha(if (hidden) 0.35f else 1f),
+            Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)).alpha(if (hidden) 0.35f else 1f),
             contentAlignment = Alignment.Center,
         ) {
             val icon = app.icon
@@ -551,7 +737,7 @@ private fun AppRow(app: AppEntry, hidden: Boolean, onToggleHidden: () -> Unit, o
         }
         Spacer(Modifier.width(16.dp))
         T(
-            app.label, 16.sp, FontWeight.Medium,
+            app.label, 12.5.sp, FontWeight.SemiBold,
             if (hidden) Muted else Color.White,
             Modifier.weight(1f).alpha(if (hidden) 0.7f else 1f),
         )
@@ -560,7 +746,7 @@ private fun AppRow(app: AppEntry, hidden: Boolean, onToggleHidden: () -> Unit, o
         Spacer(Modifier.width(8.dp))
         PillButton("↓") { onMove(false) }
         Spacer(Modifier.width(10.dp))
-        PillButton(if (hidden) "Show" else "Hide", minWidth = 68.dp, onClick = onToggleHidden)
+        PillButton(if (hidden) "Show" else "Hide", minWidth = 52.dp, onClick = onToggleHidden)
     }
 }
 
@@ -571,28 +757,28 @@ private fun TogglePill(on: Boolean) {
     Box(
         Modifier
             .scale(scale)
-            .width(62.dp)
-            .height(30.dp)
-            .background(track.copy(alpha = if (on) 0.28f else 0.18f), CircleShape)
+            .width(44.dp)
+            .height(22.dp)
+            .background(track.copy(alpha = if (on) 0.16f else 0f), CircleShape)
             .border(1.5.dp, track, CircleShape)
-            .padding(4.dp),
+            .padding(4.5.dp),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Box(Modifier.size(22.dp).background(track, CircleShape))
+        Box(Modifier.size(13.dp).background(track, CircleShape))
     }
 }
 
 @Composable
-private fun PillButton(label: String, minWidth: androidx.compose.ui.unit.Dp = 40.dp, onClick: () -> Unit) {
+private fun PillButton(label: String, minWidth: androidx.compose.ui.unit.Dp = 30.dp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) 1.08f else 1f, spring(dampingRatio = 0.6f, stiffness = 1100f), label = "s")
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
             .scale(scale)
             .widthIn(min = minWidth)
-            .height(38.dp)
+            .height(26.dp)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .onKeyEvent { e ->
                 if (e.nativeKeyEvent.action == KeyEvent.ACTION_UP &&
@@ -603,10 +789,10 @@ private fun PillButton(label: String, minWidth: androidx.compose.ui.unit.Dp = 40
             }
             .background(if (focused) Accent else Color(0x14FFFFFF), shape)
             .border(1.dp, if (focused) Accent else BorderC, shape)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        T(label, 14.sp, FontWeight.SemiBold, if (focused) Color(0xFF0A0E16) else Color.White)
+        T(label, 11.sp, FontWeight.Bold, if (focused) Color(0xFF0A0E16) else Color.White)
     }
 }
 
