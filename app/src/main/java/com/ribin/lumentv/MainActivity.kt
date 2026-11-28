@@ -506,7 +506,7 @@ private fun Dashboard() {
         Image(
             painter = painterResource(R.drawable.lumen_logo),
             contentDescription = "LumenTV",
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 36.dp, top = 22.dp).size(26.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(start = NAV_AXIS - 13.dp, top = 22.dp).size(26.dp),
         )
         val statusText = buildString {
             if (ui.showClock) append(clock)
@@ -1087,6 +1087,10 @@ private fun Shimmer(modifier: Modifier = Modifier) {
 private val NAV_ICON = 18.dp        // collapsed icon
 private val NAV_ICON_OPEN = 33.dp   // icon inside an open panel card
 private val NAV_PANEL_W = 320.dp
+private val NAV_START = 18.dp      // closed nav column: left edge...
+private val NAV_COL_W = 28.dp      // ...and width
+/** Vertical axis of the closed nav icons; the top-left logo is centred on it too. */
+private val NAV_AXIS = NAV_START + NAV_COL_W / 2
 
 /**
  * Left navigation. Closed: the app icons as a small, tight stack on the left edge, no
@@ -1129,8 +1133,8 @@ private fun BoxScope.SideNav(
         modifier
             .align(Alignment.TopStart)
             .fillMaxHeight()
-            .padding(start = lerpDp(18.dp, 14.dp, t), top = 14.dp, bottom = 14.dp)
-            .width(lerpDp(28.dp, NAV_PANEL_W, t)),
+            .padding(start = lerpDp(NAV_START, 14.dp, t), top = 14.dp, bottom = 14.dp)
+            .width(lerpDp(NAV_COL_W, NAV_PANEL_W, t)),
     ) {
         // the glass panel itself — only drawn while open
         if (t > 0.001f) Box(
