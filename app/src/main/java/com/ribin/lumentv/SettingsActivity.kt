@@ -588,11 +588,29 @@ private fun MediaServerRows() {
     var config by remember { mutableStateOf<LumenConfig?>(null) }
     var linkMsg by remember { mutableStateOf<String?>(null) }
     val demo = com.ribin.lumentv.demo.DemoMode.active // debug demo mode: fake servers, no reads / syncs
-    val linkAvailable = remember { demo || LumenPlayLink.isAvailable(context) }
-    // re-read on every resume (back from Setup)
+    var linkAvailable by remember { mutableStateOf(demo || LumenPlayLink.isAvailable(context)) }
+    var playInstalled by remember { mutableStateOf(demo || LumenPlayInstaller.isInstalled(context)) }
+    // re-read on every resume (back from Setup, or from installing LumenPlay)
     androidx.compose.runtime.LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             config = if (demo) com.ribin.lumentv.demo.DemoMode.config else SettingsStore.read(context)
+            if (!demo) {
+                val nowLinked = LumenPlayLink.isAvailable(context)
+                playInstalled = LumenPlayInstaller.isInstalled(context)
+                // just installed: pick its servers up right away
+                if (nowLinked && !linkAvailable && LumenPlayLink.sync(context, refreshLinked = true)) config = SettingsStore.read(context)
+                linkAvailable = nowLinked
+            }
+        }
+    }
+    // the installer finishes AFTER its prompt closes (our resume): re-check once it reports success
+    val installState by LumenPlayInstaller.state.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(installState) {
+        if (!demo && installState == LumenPlayInstaller.State.Done) {
+            playInstalled = LumenPlayInstaller.isInstalled(context)
+            val nowLinked = LumenPlayLink.isAvailable(context)
+            if (nowLinked && LumenPlayLink.sync(context, refreshLinked = true)) config = SettingsStore.read(context)
+            linkAvailable = nowLinked
         }
     }
     // opening Settings refreshes copies that came from LumenPlay and fills missing kinds
@@ -628,6 +646,33 @@ private fun MediaServerRows() {
             }
             OpenInRow()
         }
+        if (!playInstalled) GetLumenPlayRow()
+    }
+}
+
+/** Shown while LumenPlay isn't installed: download + install it from its GitHub releases. */
+@Composable
+private fun GetLumenPlayRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by LumenPlayInstaller.state.collectAsState()
+    val busy = state is LumenPlayInstaller.State.Checking || state is LumenPlayInstaller.State.Downloading ||
+        state is LumenPlayInstaller.State.Installing
+    CardRow(onClick = { if (!busy) scope.launch { LumenPlayInstaller.start(context) } }) {
+        Column(Modifier.weight(1f)) {
+            T("Get LumenPlay", 13.sp, FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            T(LumenPlayInstaller.describe(state), 10.5.sp, FontWeight.Medium, Muted)
+        }
+        Spacer(Modifier.width(16.dp))
+        ValuePill(
+            when (state) {
+                is LumenPlayInstaller.State.Downloading -> "${((state as LumenPlayInstaller.State.Downloading).progress * 100).toInt()}%"
+                LumenPlayInstaller.State.Checking, LumenPlayInstaller.State.Installing -> "…"
+                is LumenPlayInstaller.State.Failed -> "Retry"
+                else -> "Install"
+            },
+        )
     }
 }
 

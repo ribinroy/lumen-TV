@@ -288,5 +288,7 @@ object Updater {
 
 /** Receives PackageInstaller session status for the updater. */
 class UpdateInstallReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Updater.onInstallResult(context, intent)
+    override fun onReceive(context: Context, intent: Intent) =
+        if (intent.action == LumenPlayInstaller.ACTION_RESULT) LumenPlayInstaller.onInstallResult(context, intent)
+        else Updater.onInstallResult(context, intent)
 }
