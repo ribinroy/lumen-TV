@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -81,6 +82,7 @@ internal fun WeatherBand(
     // it would eat into "Now" and its highlight
     val scrolled by remember { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     val lf by animateFloatAsState(if (focused && scrolled) 1f else 0f, tween(160), label = "wxLeftFade")
+    val sa by animateFloatAsState(if (weather.stale) 1f else 0f, tween(300), label = "wxStale")
 
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -90,7 +92,16 @@ internal fun WeatherBand(
             Txt(weather.tempC?.let { "$it°" } ?: "–", Color.White, 28.sp, FontWeight.Light, maxLines = 1)
             Spacer(Modifier.width(14.dp))
             Column {
-                Txt(weather.condition.ifBlank { " " }, Color(0xFFE2E6EE), 10.5.sp, FontWeight.SemiBold, maxLines = 1)
+                // stale mark: painted just past the text, outside its bounds (into the gap before
+                // the hours), so the strip's layout is the same with and without it
+                Txt(
+                    weather.condition.ifBlank { " " }, Color(0xFFE2E6EE), 10.5.sp, FontWeight.SemiBold,
+                    Modifier.drawBehind {
+                        val r = 3.6.dp.toPx()
+                        if (sa > 0.01f) staleMark(Offset(size.width + 6.dp.toPx() + r, size.height / 2f), r, sa)
+                    },
+                    maxLines = 1,
+                )
                 Spacer(Modifier.height(3.dp))
                 weather.feelsLike?.let { Txt("Feels like $it°", Color(0xFF7D8696), 8.5.sp, FontWeight.Medium, maxLines = 1) }
             }
@@ -237,6 +248,15 @@ internal fun WeatherIcon(w: Weather, isDay: Boolean, modifier: Modifier = Modifi
             Weather.SNOW -> { cloud(u, stroke); for (x in listOf(17f, 25f, 33f)) drawCircle(Color(0xFFEAF1FF), 1.8f * u, Offset(x * u, 42f * u)) }
         }
     }
+}
+
+/** Small dim clock: "this is from earlier" (cached weather, a refresh is pending). */
+private fun DrawScope.staleMark(c: Offset, r: Float, alpha: Float) {
+    val col = Color(0xFF7D8696).copy(alpha = alpha)
+    val w = r * 0.28f
+    drawCircle(col, r, c, style = Stroke(width = w))
+    drawLine(col, c, Offset(c.x, c.y - r * 0.56f), w, StrokeCap.Round)
+    drawLine(col, c, Offset(c.x + r * 0.44f, c.y + r * 0.12f), w, StrokeCap.Round)
 }
 
 private fun DrawScope.cloud(u: Float, stroke: Stroke) {

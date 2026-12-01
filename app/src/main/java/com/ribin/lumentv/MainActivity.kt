@@ -114,6 +114,13 @@ private const val WEATHER_EVERY_MS = 30 * 60 * 1000L
 private const val WEATHER_RETRY_MIN_MS = 60_000L
 private const val WEATHER_RETRY_MAX_MS = 10 * 60 * 1000L
 
+/**
+ * Fresh = in the wanted unit and fetched less than a refresh interval ago. A fetch time in
+ * the future (clock wrong at boot, or set back since) counts as stale, not fresh forever.
+ */
+private fun weatherFresh(w: WeatherState, unit: String, now: Long): Boolean =
+    w.unit == unit && (now - w.fetchedAt) in 0L until WEATHER_EVERY_MS
+
 
 enum class NetStatus { CONNECTED, ATTENTION, DISCONNECTED }
 
@@ -213,6 +220,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // crash loop: plain-View safe mode instead of the dashboard (must stay before setContent)
+        if (CrashGuard.intercept(this)) return
         StartupTrace.mark("onCreate")
         // debug builds only (README screenshots): fictional Continue Watching, see DemoMode
         com.ribin.lumentv.demo.DemoMode.startIfRequested(intent)
@@ -222,9 +231,11 @@ class MainActivity : ComponentActivity() {
     /** As Home this activity is usually running already: a demo launch rebuilds it in demo mode. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        CrashGuard.onNewIntent(this, intent) // debug builds: adb crash-test extras
         val was = com.ribin.lumentv.demo.DemoMode.active
         com.ribin.lumentv.demo.DemoMode.startIfRequested(intent)
         if (!was && com.ribin.lumentv.demo.DemoMode.active) recreate()
+        HomeReset.onNewIntent(intent) // Home pressed while already in front -> resting state
     }
 
     /**
@@ -245,6 +256,7 @@ class MainActivity : ComponentActivity() {
 
     /** Page up/down (what some remotes send for the wheel) also step the carousel. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (BootLaunch.onKey(event)) return true // any key cancels the pending "open at startup"
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
             if (BuildConfig.DEBUG) android.util.Log.d(INPUT_TAG, "key ${android.view.KeyEvent.keyCodeToString(event.keyCode)} source=${event.source}")
             if (event.keyCode in NAV_KEYS) NavInput.lastUserMoveAt = android.os.SystemClock.uptimeMillis()
@@ -317,7 +329,6 @@ private fun Dashboard() {
     val ui = uiOrNull ?: UiSettings()
 
     var weather by remember { mutableStateOf(WeatherState()) }
-    val weatherFetchedAt = remember { longArrayOf(0L) }
     val unit = uiOrNull?.tempUnit
     LaunchedEffect(lifecycleOwner, unit) {
         if (unit == null) return@LaunchedEffect // wait for the real setting: no double fetch at startup
@@ -326,22 +337,31 @@ private fun Dashboard() {
             var i = 0
             while (true) { weather = demo[i % demo.size]; i++; delay(6000) }
         }
+        // cold start: the last good result from disk (read on IO) shows before the network answers
+        if (weather.tempC == null) WeatherClient.cached(ctx)?.let {
+            val now = System.currentTimeMillis()
+            weather = if (weatherFresh(it, unit, now)) it else it.asStale(now)
+        }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            // refresh every 30 min while visible; returning to Home only refetches if stale
+            // refresh every 30 min while visible; returning to Home (or waking up) only refetches
+            // if stale, and what is on screen stays, marked stale, until a fetch succeeds
             var retryMs = WEATHER_RETRY_MIN_MS
             while (true) {
-                val age = System.currentTimeMillis() - weatherFetchedAt[0]
-                if (age >= WEATHER_EVERY_MS || weather.unit != unit || weather.tempC == null) {
-                    weather = WeatherClient.fetch(ctx, unit == "F")
-                    weatherFetchedAt[0] = System.currentTimeMillis()
+                val now = System.currentTimeMillis()
+                var failed = false
+                if (weather.tempC == null || !weatherFresh(weather, unit, now)) {
+                    if (weather.tempC != null) weather = weather.asStale(now) // also re-trims past hours on each retry
+                    val got = WeatherClient.fetch(ctx, unit == "F")
+                    if (got != null) weather = got else failed = true // a failure never clears good data
                 }
                 // offline / failed fetch: back off 1 -> 2 -> 4 -> ... capped at 10 min
-                if (weather.tempC == null) {
+                if (failed) {
                     delay(retryMs)
                     retryMs = (retryMs * 2).coerceAtMost(WEATHER_RETRY_MAX_MS)
                 } else {
                     retryMs = WEATHER_RETRY_MIN_MS
-                    delay((WEATHER_EVERY_MS - (System.currentTimeMillis() - weatherFetchedAt[0])).coerceAtLeast(60_000L))
+                    // coerceIn: a clock that jumped (NTP after boot) must not stretch or zero the wait
+                    delay((WEATHER_EVERY_MS - (System.currentTimeMillis() - weather.fetchedAt)).coerceIn(60_000L, WEATHER_EVERY_MS))
                 }
             }
         }
@@ -475,6 +495,20 @@ private fun Dashboard() {
     // registered after the HOME handler, so it wins while the menu is open
     BackHandler(enabled = menuItem != null) { closeMenu() }
 
+    // long-press a dock app -> its menu (Open / Move / Hide / App info / Uninstall), see AppMenu.kt
+    val appMenu = rememberAppMenu(
+        visibleApps, onMove = { editMode = true }, onReload = { appsVersion++ }, onNotice = { notice = it },
+        onFocusLost = { if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() } },
+    )
+    // Home pressed while Home is already in front: overlays close, and focusing the first card
+    // also scrolls the page back to its very top (MasonryGrid's bring-into-view rule)
+    HomeResetEffect {
+        editMode = false; menuItem = null; appMenu.dismiss()
+        delay(30)
+        runCatching { firstPoster.requestFocus() }
+    }
+    BootLaunchEffect() // optional "open at startup" app, once per boot
+
     // Design on a fixed 960x540 dp canvas, then scale it to fit any TV
     // (720p..8K, any density). Keeps proportions identical everywhere.
     BoxWithConstraints(
@@ -505,6 +539,7 @@ private fun Dashboard() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            HeaderBell() // notification count; nothing when there are none (NotificationsPanel.kt)
             if (statusText.isNotEmpty()) {
                 // soft drop shadow keeps the clock/weather legible over a bright
                 // background (e.g. the night moon) — no boxed scrim behind it.
@@ -565,6 +600,7 @@ private fun Dashboard() {
             onFocusColor = { ambient = it; railFocused = false },
             onLaunch = { app -> runCatching { ctx.startActivity(app.launch) } },
             onEnterEdit = { editMode = true },
+            appMenu = appMenu,
             onMove = moveApp,
             onToggleHide = toggleHide,
             onExitEdit = { editMode = false },
@@ -575,13 +611,17 @@ private fun Dashboard() {
                 if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() }
             },
         )
+        // now-playing pill under the clock + the notifications panel (overlays; NowPlaying.kt)
+        HomeStatus(ui, belowChip = showUpdate, cardFocus, firstPoster, onFocused = { railFocused = false; navSound() })
         menuItem?.let { CardMenu(it, onAction = onMenuAction, onDismiss = closeMenu) }
+        AppMenu(appMenu)
         } // cached foreground layer
       }
       if (showIntro) LogoIntro(
           onRisen = { introRisen = true },
           onDone = { showIntro = false; StartupTrace.mark("intro done") },
       )
+      BootLaunchHint()
       LaunchedEffect(Unit) { StartupTrace.mark("first composition") }
     }
 }
@@ -816,7 +856,8 @@ private fun WeatherHeader(
         is24h = android.text.format.DateFormat.is24HourFormat(ctx),
         onFocused = onFocused,
         onLeave = { if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() } },
-        modifier = Modifier.padding(start = GRID_LEFT, top = 28.dp).width(DESIGN_W - GRID_LEFT - 165.dp),
+        // Up from the strip goes on to the status tray (bell / now playing), when it has anything
+        modifier = Modifier.upToStatusTray().padding(start = GRID_LEFT, top = 28.dp).width(DESIGN_W - GRID_LEFT - 165.dp),
     )
 }
 
@@ -1039,7 +1080,7 @@ private fun GridCard(
 }
 
 
-private fun isSelectKey(code: Int) = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+internal fun isSelectKey(code: Int) = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
     code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
 
 /**
@@ -1049,7 +1090,7 @@ private fun isSelectKey(code: Int) = code == android.view.KeyEvent.KEYCODE_DPAD_
  * didn't land on this element (e.g. the press that opened/closed a menu), so its UP is
  * ignored instead of triggering a stray click.
  */
-private fun handleSelectKey(
+internal fun handleSelectKey(
     ev: android.view.KeyEvent, downAt: Long, setDownAt: (Long) -> Unit,
     onClick: () -> Unit, onLongPress: () -> Unit,
 ): Boolean {
@@ -1243,8 +1284,8 @@ private fun navMagnify(distance: Int): Float = when (distance) {
  * Left navigation, like the macOS Dock turned on its side: a tight stack of small app icons
  * on the left edge. The focused icon magnifies (growing out to the right), its neighbours a
  * little less, and its name appears beside it; a slim glass shelf shows only while the nav has
- * focus. Up/Down move, OK launches, Right/Back return to the grid; holding OK enters edit mode
- * (Up/Down reorder, OK hide, Back done).
+ * focus. Up/Down move, OK launches, Right/Back return to the grid; holding OK opens the app's
+ * menu, whose Move enters edit mode (Up/Down reorder, OK hide, Back done).
  */
 @Composable
 private fun BoxScope.SideNav(
@@ -1253,6 +1294,7 @@ private fun BoxScope.SideNav(
     onFocusColor: (Color) -> Unit,
     onLaunch: (AppInfo) -> Unit,
     onEnterEdit: () -> Unit,
+    appMenu: AppMenuState,
     onMove: (AppInfo, Boolean) -> Unit,
     onToggleHide: (AppInfo) -> Unit,
     onExitEdit: () -> Unit,
@@ -1300,10 +1342,12 @@ private fun BoxScope.SideNav(
                     NavIcon(
                         label = app.label, magnify = magnify(i), editMode = editMode, active = active,
                         icon = { filter -> Image(app.icon, app.label, Modifier.fillMaxSize(), colorFilter = filter) },
-                        modifier = Modifier.focusRequester(rows[i]),
+                        modifier = Modifier.focusRequester(rows[i])
+                            // where focus returns when this app's menu closes
+                            .then(if (app.packageName == appMenu.anchorPkg) Modifier.focusRequester(appMenu.anchor) else Modifier),
                         onFocus = { f -> onRowFocus(i, f); if (f) { onFocusColor(app.color); onNav() } },
                         onClick = { if (editMode) onToggleHide(app) else onLaunch(app) },
-                        onLongPress = { if (!editMode) onEnterEdit() },
+                        onLongPress = { if (!editMode) appMenu.open(app) },
                         onUp = { if (editMode) onMove(app, true) else if (i > 0) runCatching { rows[i - 1].requestFocus() } },
                         onDown = { if (editMode) onMove(app, false) else runCatching { rows[i + 1].requestFocus() } },
                         onLeave = { if (editMode) onExitEdit() else onLeave() },

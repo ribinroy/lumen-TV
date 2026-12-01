@@ -9,6 +9,12 @@ import coil.ImageLoaderFactory
  * connection pool and go through the same cleartext guard (S4) as the API calls.
  */
 class LumenApp : Application(), ImageLoaderFactory {
+    /** Before content providers and any activity: the crash recorder / crash-loop guard. */
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        CrashGuard.install(this)
+    }
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient { Http.client }
         // debug demo mode: generated artwork (release: compiled out)

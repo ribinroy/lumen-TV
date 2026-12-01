@@ -11,10 +11,36 @@ Plex/Jellyfin, and a bottom app dock.
 - Weather picked: droplets-on-glass rain, softened snow, dim clean sunburst sun. Real weather via Open-Meteo.
 - `DEMO_WEATHER`/`SUN_VARIANT` consts in code for testing.
 - **Default launcher:** LumenTV IS now the default HOME (`cmd package set-home-activity com.ribin.lumentv/.MainActivity`); Projectivy (`com.spocky.projengmenu`) uninstalled. Fallbacks remain: `de.exaring.waipu`, `com.android.tv.settings`.
+- **0.7.0 adds:** weather cache with a stale mark; Settings › Wi-Fi (status + scan in-app, join/forget hand off to system); crash-loop safe mode (`CrashGuard`, plain-View `SafeModeScreen`); long-press app menu on dock icons (replaces direct long-press edit mode: menu › Move); Home-on-Home reset; "Open at startup" app (Settings › Device); now-playing pill + notification bell (`LumenNotificationListener`, needs notification access); Settings › Quick controls (Bluetooth, sound, sleep timer, power).
 - **Not yet:** higher-res app icon; real-remote verification of long-press dock edit mode; Palette color extracted from network posters.
 - Debug buildType is **non-debuggable** (faster cold start via AOT/profiles; same debug key, so `install -r` still upgrades in place). Flip `isDebuggable` back temporarily to attach a debugger. Startup markers: `adb logcat -s LumenStartup`.
 - Release: R8 minify + shrinkResources (~3 MB). Signing from env (CI) or untracked `app/keystore/signing.properties`. CI publishes `lumentv-<ver>.apk` as a Release in this public repo `ribinroy/lumen-TV`; the in-app updater (Settings → About) reads `lumen-TV`. A debug-signed stick can't take release-signed updates in place.
 - Build: `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=~/Library/Android/sdk ./gradlew :app:assembleDebug`; install `adb -s <stick-ip>:5555 install -r -g ...`.
+
+## TODO
+
+Open decisions (Ribin to decide):
+- [ ] **Power controls accessibility service:** keep or remove. `PowerControlService` is the only way a non-system app can sleep the device / open the power menu; it reads nothing and is off until switched on, but some apps detect enabled accessibility services. Removing it drops Sleep now and the sleep timer (`PowerControl.kt`, its two res files, the `<service>` block, `PowerGroup()`).
+- [ ] **Notification access:** grant it or not. Until granted the now-playing pill and bell stay hidden. Settings › Display › "Notification access", or `adb shell cmd notification allow_listener com.ribin.lumentv/.LumenNotificationListener`.
+- [ ] **In-app Wi-Fi join:** needs `targetSdk` 28 (app-wide behaviour change; forget would still only work for networks LumenTV added). Currently 34 with hand-off to the system network screen.
+- [ ] **Weather cache:** add a maximum age? Today a days-old cache still shows, with the stale mark.
+- [ ] **Stale weather "now" block:** it is taken from the cached forecast for the current hour, not the originally fetched reading. Keep or revert (last `copy(...)` in `asStale`).
+
+To verify on the stick (built and installed, not exercised):
+- [ ] Stale weather mark after a wake with a cache older than 30 min.
+- [ ] Open at startup after a real reboot (5 s cancel window).
+- [ ] Sleep timer, Sleep now and the power menu, with Power controls on (does it sleep the TV over CEC?).
+- [ ] Now-playing pill and notification bell once access is granted; focus path into and out of the tray.
+- [ ] Long-press app menu, Wi-Fi list scrolling and Quick controls with the physical remote (only adb key events so far).
+- [ ] Bluetooth row showed the remote "B18F" as "Not connected": asleep, or is the LE connection check wrong on API 30?
+- [ ] Release (R8) build on a device; only the debug build has run on the stick.
+
+Known rough edges:
+- [ ] A crash loop makes Android clear the default Home ("Select a Home app" appears over safe mode). Restore with `cmd package set-home-activity com.ribin.lumentv/.MainActivity` after crash tests.
+- [ ] `--ez safe_mode true` (debug preview hook) showed the normal intro on its first try, safe mode on the second.
+- [ ] Weather strip: if the hourly strip is focused when a >24 h cache is trimmed to nothing, focus is not moved back to the grid.
+- [ ] `SideNav`'s `onEnterEdit` parameter is now unused.
+- [ ] Nothing has been tried on the projector (it was off).
 
 ## Design decisions (locked)
 - **Name:** LumenTV · **package:** `com.ribin.lumentv`

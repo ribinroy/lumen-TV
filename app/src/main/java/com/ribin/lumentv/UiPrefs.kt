@@ -34,6 +34,12 @@ data class UiSettings(
     val openIn: String = OPEN_IN_LUMENPLAY,
     /** Lead Home with recently added titles (badged "New"). */
     val showNew: Boolean = true,
+    /** Package opened once after each boot (see BootLaunch); "" = none. */
+    val startupApp: String = "",
+    /** Now-playing pill under the clock (needs notification access). */
+    val showNowPlaying: Boolean = true,
+    /** Notification bell + panel in the header (needs notification access). */
+    val showNotifications: Boolean = true,
 )
 
 const val OPEN_IN_LUMENPLAY = "lumenplay"
@@ -69,8 +75,13 @@ object UiPrefs {
     private val HIDDEN_WATCH_NEXT = stringSetPreferencesKey("hidden_watch_next")
     private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
     private val LAST_GEO = stringPreferencesKey("last_geo")
+    private val WEATHER_CACHE = stringPreferencesKey("weather_cache")
     private val OPEN_IN = stringPreferencesKey("open_in")
     private val SHOW_NEW = booleanPreferencesKey("show_new")
+    private val SHOW_NOW_PLAYING = booleanPreferencesKey("show_now_playing")
+    private val SHOW_NOTIFICATIONS = booleanPreferencesKey("show_notifications")
+    private val STARTUP_APP = stringPreferencesKey("startup_app")
+    private val LAST_BOOT_COUNT = androidx.datastore.preferences.core.intPreferencesKey("last_boot_count")
 
     fun uiSettingsFlow(context: Context): Flow<UiSettings> =
         context.uiPrefsDataStore.data.map { prefs ->
@@ -89,6 +100,9 @@ object UiPrefs {
                 hiddenWatchNext = prefs[HIDDEN_WATCH_NEXT] ?: emptySet(),
                 openIn = prefs[OPEN_IN] ?: OPEN_IN_LUMENPLAY,
                 showNew = prefs[SHOW_NEW] ?: true,
+                startupApp = prefs[STARTUP_APP] ?: "",
+                showNowPlaying = prefs[SHOW_NOW_PLAYING] ?: true,
+                showNotifications = prefs[SHOW_NOTIFICATIONS] ?: true,
             )
         }
 
@@ -135,6 +149,14 @@ object UiPrefs {
 
     suspend fun setLastGeo(context: Context, geo: Pair<Double, Double>) {
         context.uiPrefsDataStore.edit { it[LAST_GEO] = "${geo.first},${geo.second}" }
+    }
+
+    /** Last successful weather result (JSON, see WeatherClient), or null. */
+    suspend fun weatherCache(context: Context): String? =
+        context.uiPrefsDataStore.data.first()[WEATHER_CACHE]
+
+    suspend fun setWeatherCache(context: Context, json: String) {
+        context.uiPrefsDataStore.edit { it[WEATHER_CACHE] = json }
     }
 
     /** When the updater last checked GitHub (epoch ms); 0 = never. */
@@ -184,6 +206,26 @@ object UiPrefs {
             order[index] = order[target].also { order[target] = order[index] }
             prefs[APP_ORDER] = order.joinToString("\n")
         }
+    }
+
+    suspend fun setShowNowPlaying(context: Context, value: Boolean) {
+        context.uiPrefsDataStore.edit { it[SHOW_NOW_PLAYING] = value }
+    }
+
+    suspend fun setShowNotifications(context: Context, value: Boolean) {
+        context.uiPrefsDataStore.edit { it[SHOW_NOTIFICATIONS] = value }
+    }
+
+    suspend fun setStartupApp(context: Context, pkg: String) {
+        context.uiPrefsDataStore.edit { it[STARTUP_APP] = pkg }
+    }
+
+    /** Settings.Global.BOOT_COUNT of the boot whose startup app was already handled; -1 = none yet. */
+    suspend fun lastBootCount(context: Context): Int =
+        context.uiPrefsDataStore.data.first()[LAST_BOOT_COUNT] ?: -1
+
+    suspend fun setLastBootCount(context: Context, value: Int) {
+        context.uiPrefsDataStore.edit { it[LAST_BOOT_COUNT] = value }
     }
 }
 

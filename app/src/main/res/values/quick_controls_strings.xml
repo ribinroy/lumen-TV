@@ -1,0 +1,4 @@
+<resources>
+    <string name="power_control_label">LumenTV power controls</string>
+    <string name="power_control_description">Lets LumenTV put the device to sleep (Sleep now, sleep timer) and open the system power menu. It does not read the screen or your input.</string>
+</resources>

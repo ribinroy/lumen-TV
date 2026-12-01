@@ -19,7 +19,33 @@ data class WeatherState(
     val condition: String = "",
     /** Hourly forecast: the current hour + the next 24. */
     val hours: List<HourForecast> = emptyList(),
+    /** When this was fetched (epoch ms, device clock); 0 = never. */
+    val fetchedAt: Long = 0L,
+    /** UTC offset of the forecast location (s): [hours] are local times there. */
+    val utcOffsetSec: Int = 0,
+    /** Shown from the cache while a refresh is pending: the strip marks it. Never persisted. */
+    val stale: Boolean = false,
 )
+
+/**
+ * This (cached) state as it should be shown at [nowMs], marked stale: hours already past are
+ * dropped so index 0 is the current hour, and the "now" block follows that hour's forecast
+ * (hours old, the fetched "current" would contradict the "Now" cell beside it). With no
+ * hour left, the last known current block stays.
+ */
+fun WeatherState.asStale(nowMs: Long): WeatherState {
+    val thisHour = runCatching {
+        java.time.LocalDateTime.ofEpochSecond(Math.floorDiv(nowMs, 1000L), 0, java.time.ZoneOffset.ofTotalSeconds(utcOffsetSec))
+            .truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+    }.getOrNull() ?: return copy(stale = true)
+    val rest = hours.dropWhile { it.time.isBefore(thisHour) }
+    if (rest.size == hours.size) return copy(stale = true) // nothing passed (or the clock is behind)
+    val h = rest.firstOrNull() ?: return copy(hours = emptyList(), stale = true)
+    return copy(
+        weather = h.weather, tempC = h.temp, isDay = h.isDay, feelsLike = h.feelsLike,
+        condition = h.condition, hours = rest, stale = true,
+    )
+}
 
 data class HourForecast(
     /** Local time, e.g. 2026-11-28T21:00 (the forecast location's timezone). */

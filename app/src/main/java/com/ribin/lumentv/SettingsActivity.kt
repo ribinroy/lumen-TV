@@ -105,6 +105,8 @@ private enum class Section(val title: String, val subtitle: String) {
     DISPLAY("Display", "What the home screen shows."),
     SOUND("Sound", "The soft chime when you move around."),
     MEDIA("Media", "Plex and Jellyfin for Continue Watching."),
+    WIFI("Wi-Fi", "This connection and the networks nearby."),
+    QUICK("Quick controls", "Bluetooth, sound, sleep timer and power."),
     DEVICE("Device", "Screensaver and standby timers of this device."),
     APPS("Apps", "Hide apps or reorder them in the side bar."),
     ABOUT("About", "Version, updates and who made LumenTV."),
@@ -237,6 +239,21 @@ private fun SettingsScreen() {
                                     scope.launch { UiPrefs.setTempUnit(context, if (it) "F" else "C") }
                                 }
                             }
+                            // now playing + notifications (both fed by LumenNotificationListener)
+                            item {
+                                ToggleRow("Now playing", "What's playing in another app, under the clock, with play / pause", settings.showNowPlaying) {
+                                    scope.launch { UiPrefs.setShowNowPlaying(context, it) }
+                                }
+                            }
+                            item {
+                                ToggleRow("Notifications", "A bell by the clock when the system or an app has something to say", settings.showNotifications) {
+                                    scope.launch { UiPrefs.setShowNotifications(context, it) }
+                                }
+                            }
+                            item {
+                                val access = rememberNotificationAccess()
+                                NavRow("Notification access", access.subtitle, access.onClick)
+                            }
                         }
                         Section.SOUND -> {
                             item { Box(Modifier.focusRequester(firstRow)) {
@@ -247,9 +264,12 @@ private fun SettingsScreen() {
                             item { SoundVolumeRow(enabled = settings.navSound, level = settings.navSoundLevel) }
                         }
                         Section.MEDIA -> item { Box(Modifier.focusRequester(firstRow)) { MediaServerRows() } }
+                        Section.WIFI -> item { Box(Modifier.focusRequester(firstRow)) { WifiSection() } }
+                        Section.QUICK -> item { QuickControlsSection(firstRow) }
                         Section.DEVICE -> {
                             item { Box(Modifier.focusRequester(firstRow)) { ScreensaverRow() } }
                             item { SleepTimeoutRow() }
+                            item { StartupAppRow(orderedApps, settings.startupApp) }
                         }
                         Section.APPS -> when {
                             apps == null -> item { T("Loading apps…", 11.5.sp, FontWeight.Medium, Muted) }
@@ -347,6 +367,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSectionIcon(s: 
             rr(2f, 2.5f, 12f, 4.5f); rr(2f, 9f, 12f, 4.5f)
             drawCircle(c, 0.8f * u, Offset(4.5f * u, 4.75f * u)); drawCircle(c, 0.8f * u, Offset(4.5f * u, 11.25f * u))
         }
+        Section.WIFI -> {
+            drawArc(c, -135f, 90f, false, Offset(1f * u, 3.5f * u), Size(14f * u, 14f * u), style = st)
+            drawArc(c, -135f, 90f, false, Offset(4.25f * u, 6.75f * u), Size(7.5f * u, 7.5f * u), style = st)
+            drawCircle(c, 1f * u, Offset(8f * u, 11.5f * u))
+        }
+        Section.QUICK -> { line(2f, 5f, 14f, 5f); line(2f, 11f, 14f, 11f); drawCircle(c, 1.9f * u, Offset(10.5f * u, 5f * u)); drawCircle(c, 1.9f * u, Offset(5.5f * u, 11f * u)) }
         Section.DEVICE -> {
             drawArc(c, -60f, 300f, false, Offset(2.5f * u, 3f * u), Size(11f * u, 11f * u), style = st)
             line(8f, 1.8f, 8f, 7.5f)
@@ -677,6 +703,63 @@ private fun GetLumenPlayRow() {
                 else -> "Install"
             },
         )
+    }
+}
+
+/**
+ * "Open at startup": None, or one app that LumenTV opens once after the device boots (see
+ * BootLaunch). OK unfolds the choices right under the row; picking one (or Back) folds them.
+ */
+@Composable
+private fun StartupAppRow(apps: List<AppEntry>, current: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    val head = remember { FocusRequester() }
+    val firstOption = remember { FocusRequester() }
+    // focus goes back to the row BEFORE the options leave composition, so it is never lost
+    val fold = { runCatching { head.requestFocus() }; open = false }
+    androidx.activity.compose.BackHandler(enabled = open) { fold() }
+    androidx.compose.runtime.LaunchedEffect(open) { if (open) runCatching { firstOption.requestFocus() } }
+    val label = apps.firstOrNull { it.packageName == current }?.label
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.focusRequester(head)) {
+            CardRow(onClick = { if (open) fold() else open = true }) {
+                Column(Modifier.weight(1f)) {
+                    T("Open at startup", 13.sp, FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    T(
+                        when {
+                            current.isBlank() -> "Stay on Home after the device boots"
+                            label == null -> "The chosen app isn't installed any more, so Home stays"
+                            else -> "Opens once after the device boots · any key cancels"
+                        },
+                        10.5.sp, FontWeight.Medium, Muted,
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                ValuePill(label ?: "None")
+            }
+        }
+        if (open) {
+            val pick: (String) -> Unit = { pkg -> scope.launch { UiPrefs.setStartupApp(context, pkg) }; fold() }
+            Box(Modifier.focusRequester(firstOption)) { StartupOption("None", null, current.isBlank()) { pick("") } }
+            apps.forEach { app -> StartupOption(app.label, app.icon, app.packageName == current) { pick(app.packageName) } }
+        }
+    }
+}
+
+@Composable
+private fun StartupOption(label: String, icon: ImageBitmap?, selected: Boolean, onClick: () -> Unit) {
+    Box(Modifier.padding(start = 22.dp)) {
+        CardRow(onClick = onClick) {
+            Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp))) {
+                if (icon != null) Image(bitmap = icon, contentDescription = null, modifier = Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.width(12.dp))
+            T(label, 12.5.sp, FontWeight.SemiBold, Color.White, Modifier.weight(1f))
+            if (selected) T("✓", 13.sp, FontWeight.Bold, Accent)
+        }
     }
 }
 

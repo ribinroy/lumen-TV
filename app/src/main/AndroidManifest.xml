@@ -8,9 +8,26 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Settings > Wi-Fi: read the current connection and list nearby networks. Android only
+         hands Wi-Fi names and scan results to apps holding the Location permission (and with
+         Location switched on); LumenTV never reads the device's position. Granted by
+         `adb install -g`, by the in-app "Allow" row, or over adb:
+         pm grant com.ribin.lumentv android.permission.ACCESS_FINE_LOCATION
+         Joining / forgetting is not possible for a normal app: that opens the system screen. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
     <!-- In-app updater: install a downloaded LumenTV APK via PackageInstaller. The user
          still has to allow "Install unknown apps" for LumenTV once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- App menu > Uninstall: lets LumenTV open the system's uninstall confirmation. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <!-- Read Android TV's cross-app "Watch Next" (Continue Watching) list.
          protectionLevel=normal, so it's auto-granted to a sideloaded app. -->
@@ -21,6 +38,12 @@
          pm grant com.ribin.lumentv android.permission.WRITE_SECURE_SETTINGS -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+
+    <!-- Quick controls: list paired Bluetooth devices and whether they are connected.
+         BLUETOOTH is the pre-Android-12 (normal, auto-granted) permission; from API 31 the
+         same reads need the runtime BLUETOOTH_CONNECT, asked for in Settings on first use. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!-- See other launchers' apps without QUERY_ALL_PACKAGES -->
     <queries>
@@ -92,9 +115,43 @@
             android:name=".UpdateInstallReceiver"
             android:exported="false" />
 
+        <!-- Quick controls: sleep now / sleep timer / power menu via accessibility global
+             actions (the only route open to a non-system app). Off until the user turns it
+             on in Settings; only the system can bind it. -->
+        <service
+            android:name=".PowerControlService"
+            android:exported="true"
+            android:label="@string/power_control_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/power_control_service" />
+        </service>
+
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:theme="@style/Theme.LumenTV" />
+
+        <!-- Now-playing card + notification bell. Only the system can bind it, and only after
+             the user grants notification access: Settings > Display > Notification access opens
+             the system screen where the device has one; otherwise grant it over adb:
+             cmd notification allow_listener com.ribin.lumentv/.LumenNotificationListener
+             The filter meta-data (Android 12+) keeps ongoing notifications from waking us. -->
+        <service
+            android:name=".LumenNotificationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|silent" />
+        </service>
     </application>
 </manifest>

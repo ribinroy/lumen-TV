@@ -33,7 +33,11 @@ object WeatherClient {
         return runCatching { UiPrefs.lastGeo(context) }.getOrNull() ?: FALLBACK
     }
 
-    suspend fun fetch(context: Context, fahrenheit: Boolean = false): WeatherState = withContext(Dispatchers.IO) {
+    /**
+     * Current weather + hourly forecast, or null when the fetch failed (offline, bad reply):
+     * the caller then keeps what it already shows. A success is also persisted, see [cached].
+     */
+    suspend fun fetch(context: Context, fahrenheit: Boolean = false): WeatherState? = withContext(Dispatchers.IO) {
         runCatching {
             val (lat, lon) = geo(context)
             val unitParam = if (fahrenheit) "&temperature_unit=fahrenheit" else ""
@@ -56,9 +60,59 @@ object WeatherClient {
                     feelsLike = feels,
                     condition = conditionText(code),
                     hours = runCatching { parseHours(root.getJSONObject("hourly"), now) }.getOrDefault(emptyList()),
+                    fetchedAt = System.currentTimeMillis(),
+                    // timezone=auto: the times above are local to the location, not to this device
+                    utcOffsetSec = root.optInt("utc_offset_seconds", java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000),
                 )
             }
-        }.getOrDefault(WeatherState(Weather.CLEAR, null, true, if (fahrenheit) "F" else "C"))
+        }.getOrNull()?.also { w -> runCatching { UiPrefs.setWeatherCache(context, toJson(w).toString()) } }
+    }
+
+    /** The last successful [fetch] as persisted (survives sleep / process death), or null. */
+    suspend fun cached(context: Context): WeatherState? = withContext(Dispatchers.IO) {
+        runCatching { UiPrefs.weatherCache(context)?.let { fromJson(JSONObject(it)) } }.getOrNull()
+    }
+
+    private fun toJson(w: WeatherState) = JSONObject().apply {
+        put("at", w.fetchedAt); put("off", w.utcOffsetSec); put("unit", w.unit)
+        put("w", w.weather.name); put("t", w.tempC ?: error("no data")); put("day", w.isDay)
+        w.feelsLike?.let { put("feels", it) }
+        put("cond", w.condition)
+        put("hours", org.json.JSONArray().also { a ->
+            for (h in w.hours) a.put(JSONObject().apply {
+                put("time", h.time.toString()); put("t", h.temp); put("w", h.weather.name)
+                put("day", h.isDay); put("cond", h.condition)
+                h.feelsLike?.let { put("feels", it) }
+                h.rainPct?.let { put("rain", it) }
+                h.wind?.let { put("wind", it) }
+            })
+        })
+    }
+
+    /** Throws on anything unexpected: a cache from another version just counts as no cache. */
+    private fun fromJson(o: JSONObject): WeatherState {
+        fun JSONObject.intOrNull(k: String): Int? = if (isNull(k)) null else getInt(k)
+        val hs = o.getJSONArray("hours")
+        return WeatherState(
+            Weather.valueOf(o.getString("w")), o.getInt("t"), o.getBoolean("day"), o.getString("unit"),
+            feelsLike = o.intOrNull("feels"),
+            condition = o.getString("cond"),
+            hours = (0 until hs.length()).map { i ->
+                val h = hs.getJSONObject(i)
+                HourForecast(
+                    time = java.time.LocalDateTime.parse(h.getString("time")),
+                    temp = h.getInt("t"),
+                    feelsLike = h.intOrNull("feels"),
+                    weather = Weather.valueOf(h.getString("w")),
+                    isDay = h.getBoolean("day"),
+                    condition = h.getString("cond"),
+                    rainPct = h.intOrNull("rain"),
+                    wind = h.intOrNull("wind"),
+                )
+            },
+            fetchedAt = o.getLong("at"),
+            utcOffsetSec = o.getInt("off"),
+        )
     }
 
     /** Hourly arrays -> forecasts, starting at the hour that contains [now]. */
