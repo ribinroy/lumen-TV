@@ -53,19 +53,23 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
 /**
- * UI-side state of the top-right status tray (notification bell in the header row, now-playing
- * pill under the clock). The dashboard hooks in at three separate places, so what they share
+ * UI-side state of the top-right status tray (notification bell and sleep-timer chip in the
+ * header row, now-playing pill under the clock). The dashboard hooks in at three separate places, so what they share
  * lives here instead of being threaded through MainActivity.
  */
 internal object HomeStatusUi {
     val bellFocus = FocusRequester()
     val pillFocus = FocusRequester()
+    val sleepFocus = FocusRequester()
     // what is on screen now: follows NotificationHub + the Settings toggles, one step behind,
     // so focus can be moved off an element before it goes away (see HomeStatus)
     var np by mutableStateOf<NowPlaying?>(null)
     var notes by mutableStateOf<List<SystemNote>>(emptyList())
+    /** The sleep-timer chip is on screen (Power controls are on), see SleepChip.kt. */
+    var sleep by mutableStateOf(false)
     var panelOpen by mutableStateOf(false)
     var bellFocused = false
+    var sleepFocused = false
     var pillFocused = false
     /** The update chip sits between the clock row and the pill: let focus search find it. */
     var chipBetween = false
@@ -75,6 +79,7 @@ internal object HomeStatusUi {
 
     fun focusBell() = notes.isNotEmpty() && runCatching { bellFocus.requestFocus() }.isSuccess
     fun focusPill() = np != null && runCatching { pillFocus.requestFocus() }.isSuccess
+    fun focusSleep() = sleep && runCatching { sleepFocus.requestFocus() }.isSuccess
     /** Step off the tray: the other tray element if there is one, else the grid. */
     fun leaveFrom(bell: Boolean) = (if (bell) focusPill() else focusBell()) || leave()
 }
@@ -86,7 +91,7 @@ internal object HomeStatusUi {
 internal fun Modifier.upToStatusTray(): Modifier = onPreviewKeyEvent { e ->
     val ev = e.nativeKeyEvent
     ev.keyCode == KeyEvent.KEYCODE_DPAD_UP && ev.action == KeyEvent.ACTION_DOWN &&
-        (HomeStatusUi.focusPill() || HomeStatusUi.focusBell())
+        (HomeStatusUi.focusPill() || HomeStatusUi.focusSleep() || HomeStatusUi.focusBell())
 }
 
 internal fun isOkKey(code: Int) = code == KeyEvent.KEYCODE_DPAD_CENTER ||
@@ -132,13 +137,16 @@ internal fun BoxScope.HomeStatus(
     }
     val np = hubNp.takeIf { ui.showNowPlaying }
     val notes = if (ui.showNotifications) hubNotes else emptyList()
-    LaunchedEffect(np, notes) {
+    val power by PowerControl.connected.collectAsState()
+    LaunchedEffect(np, notes, power) {
         // an element about to disappear hands its focus on first: removing a focused node
         // would leave the remote with nothing selected
-        if (np == null && s.pillFocused) { s.pillFocused = false; if (!(notes.isNotEmpty() && s.focusBell())) s.leave() }
-        if (notes.isEmpty() && s.bellFocused) { s.bellFocused = false; if (!(np != null && s.focusPill())) s.leave() }
+        if (np == null && s.pillFocused) { s.pillFocused = false; if (!(power && s.focusSleep()) && !(notes.isNotEmpty() && s.focusBell())) s.leave() }
+        if (notes.isEmpty() && s.bellFocused) { s.bellFocused = false; if (!(power && s.focusSleep()) && !(np != null && s.focusPill())) s.leave() }
+        if (!power && s.sleepFocused) { s.sleepFocused = false; if (!(np != null && s.focusPill()) && !(notes.isNotEmpty() && s.focusBell())) s.leave() }
         s.np = np
         s.notes = notes
+        s.sleep = power
     }
     s.np?.let {
         NowPlayingPill(it, Modifier.align(Alignment.TopEnd).padding(end = 36.dp, top = if (belowChip) 78.dp else 50.dp))
@@ -180,7 +188,7 @@ private fun NowPlayingPill(np: NowPlaying, modifier: Modifier = Modifier) {
                         ev.action != KeyEvent.ACTION_DOWN -> false
                         ev.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> s.leave() // no cards: default focus search
                         ev.keyCode == KeyEvent.KEYCODE_BACK -> { s.leave(); true }
-                        ev.keyCode == KeyEvent.KEYCODE_DPAD_UP -> if (s.chipBetween) false else { s.focusBell(); true }
+                        ev.keyCode == KeyEvent.KEYCODE_DPAD_UP -> if (s.chipBetween) false else { s.focusSleep() || s.focusBell(); true }
                         ev.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> true // nothing to the right
                         else -> false // Left: default search (the weather strip)
                     }

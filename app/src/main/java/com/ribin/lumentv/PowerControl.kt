@@ -115,6 +115,8 @@ internal object SleepTimer {
     private const val K_DEADLINE = "sleep_deadline_elapsed"
     private const val K_BOOT = "sleep_boot_count"
     private const val LATE_MS = 60_000L // found this long after the deadline: still honour it
+    /** The lengths on offer, in minutes (Settings row and the home chip). */
+    val PRESETS = listOf(15, 30, 60, 90)
 
     private val handler = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -144,6 +146,16 @@ internal object SleepTimer {
         handler.removeCallbacks(tick); handler.removeCallbacks(warn)
         if (_deadline.value != null || prefs(c).contains(K_DEADLINE)) prefs(c).edit().remove(K_DEADLINE).remove(K_BOOT).apply()
         _deadline.value = null
+    }
+
+    /**
+     * One-button control (the home chip's OK): the next preset longer than what is left, and
+     * past the longest one, off. So from nothing it steps 15 -> 30 -> 60 -> 90 -> off.
+     */
+    fun cycle(context: Context) {
+        val leftMin = _deadline.value?.let { ((it - SystemClock.elapsedRealtime()).coerceAtLeast(0) + 59_999) / 60_000 } ?: 0
+        val next = PRESETS.firstOrNull { it > leftMin }
+        if (next != null) start(context, next) else cancel(context)
     }
 
     /** Re-adopt a timer set before this process started (no-op when one is already running). */

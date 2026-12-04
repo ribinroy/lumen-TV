@@ -64,7 +64,8 @@ import androidx.lifecycle.repeatOnLifecycle
 /**
  * The quiet indicator in the header row, left of the clock: a small bell and the number of
  * notifications worth showing. Renders nothing (and takes no room) when there are none.
- * OK opens the panel; Down goes to the now-playing pill or the grid, Back to the grid.
+ * OK opens the panel; Right goes to the sleep chip, Down to the now-playing pill or the grid,
+ * Back to the grid.
  */
 @Composable
 internal fun HeaderBell() {
@@ -89,7 +90,8 @@ internal fun HeaderBell() {
                     // with the update chip in between, default focus search finds it
                     ev.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> if (s.chipBetween) false else s.leaveFrom(bell = true)
                     ev.keyCode == KeyEvent.KEYCODE_BACK -> { s.leave(); true }
-                    ev.keyCode == KeyEvent.KEYCODE_DPAD_UP || ev.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                    ev.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> { s.focusSleep(); true } // the sleep chip, if shown
+                    ev.keyCode == KeyEvent.KEYCODE_DPAD_UP -> true
                     else -> false // Left: default search (the weather strip)
                 }
             }

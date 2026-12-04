@@ -199,8 +199,6 @@ private fun SoundGroup(sound: SoundWatch, soundIntent: Intent?, btIntent: Intent
 
 // --------------------------------------------------------------------------- Sleep and power
 
-private val SLEEP_MINUTES = listOf(15, 30, 60, 90)
-
 @Composable
 private fun PowerGroup() {
     val context = LocalContext.current
@@ -275,7 +273,7 @@ private fun SleepTimerRow() {
     }
     val firstPreset = remember { FocusRequester() }
     InfoRow("Sleep timer", sub) {
-        SLEEP_MINUTES.forEachIndexed { i, m ->
+        SleepTimer.PRESETS.forEachIndexed { i, m ->
             PillButton("$m min", minWidth = 54.dp, modifier = if (i == 0) Modifier.focusRequester(firstPreset) else Modifier) {
                 SleepTimer.start(context, m)
             }

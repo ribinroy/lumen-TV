@@ -540,6 +540,7 @@ private fun Dashboard() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             HeaderBell() // notification count; nothing when there are none (NotificationsPanel.kt)
+            HeaderSleep() // sleep timer; only while Power controls are on (SleepChip.kt)
             if (statusText.isNotEmpty()) {
                 // soft drop shadow keeps the clock/weather legible over a bright
                 // background (e.g. the night moon) — no boxed scrim behind it.
@@ -856,7 +857,7 @@ private fun WeatherHeader(
         is24h = android.text.format.DateFormat.is24HourFormat(ctx),
         onFocused = onFocused,
         onLeave = { if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() } },
-        // Up from the strip goes on to the status tray (bell / now playing), when it has anything
+        // Up from the strip goes on to the status tray (now playing / sleep timer / bell), when it has anything
         modifier = Modifier.upToStatusTray().padding(start = GRID_LEFT, top = 28.dp).width(DESIGN_W - GRID_LEFT - 165.dp),
     )
 }

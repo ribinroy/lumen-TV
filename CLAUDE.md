@@ -20,7 +20,7 @@ Plex/Jellyfin, and a bottom app dock.
 ## TODO
 
 Open decisions (Ribin to decide):
-- [ ] **Power controls accessibility service:** keep or remove. `PowerControlService` is the only way a non-system app can sleep the device / open the power menu; it reads nothing and is off until switched on, but some apps detect enabled accessibility services. Removing it drops Sleep now and the sleep timer (`PowerControl.kt`, its two res files, the `<service>` block, `PowerGroup()`).
+- [ ] **Power controls accessibility service:** keep or remove. `PowerControlService` is the only way a non-system app can sleep the device / open the power menu; it reads nothing and is off until switched on, but some apps detect enabled accessibility services. Removing it drops Sleep now and the sleep timer (`PowerControl.kt`, its two res files, the `<service>` block, `PowerGroup()`, and the home sleep chip: `SleepChip.kt`, `HeaderSleep()`, the `sleep*` bits of `HomeStatusUi`).
 - [ ] **Notification access:** grant it or not. Until granted the now-playing pill and bell stay hidden. Settings › Display › "Notification access", or `adb shell cmd notification allow_listener com.ribin.lumentv/.LumenNotificationListener`.
 - [ ] **In-app Wi-Fi join:** needs `targetSdk` 28 (app-wide behaviour change; forget would still only work for networks LumenTV added). Currently 34 with hand-off to the system network screen.
 - [ ] **Weather cache:** add a maximum age? Today a days-old cache still shows, with the stale mark.
@@ -31,6 +31,7 @@ To verify on the stick (built and installed, not exercised):
 - [ ] Open at startup after a real reboot (5 s cancel window).
 - [ ] Sleep timer, Sleep now and the power menu, with Power controls on (does it sleep the TV over CEC?).
 - [ ] Now-playing pill and notification bell once access is granted; focus path into and out of the tray.
+- [ ] Home sleep chip (moon left of the clock, only with Power controls on): cycle, hold-to-cancel and focus path work over adb key events (Power controls enabled on the stick 2026-12-04); not yet tried with the physical remote, and no timer has been left to run out from Home.
 - [ ] Long-press app menu, Wi-Fi list scrolling and Quick controls with the physical remote (only adb key events so far).
 - [ ] Bluetooth row showed the remote "B18F" as "Not connected": asleep, or is the LE connection check wrong on API 30?
 - [ ] Release (R8) build on a device; only the debug build has run on the stick.
