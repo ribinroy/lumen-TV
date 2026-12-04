@@ -62,7 +62,15 @@ val NAV_SOUND_LEVELS = listOf("low", "medium", "high")
  * "lumen_settings" / "dataStore", so the two can coexist in one process.
  */
 object UiPrefs {
-    private val Context.uiPrefsDataStore by preferencesDataStore(name = "lumen_ui_prefs")
+    private val Context.uiPrefsDataStore by preferencesDataStore(
+        name = "lumen_ui_prefs",
+        // a file that can't be parsed (e.g. zero-filled by a reboot mid-write) is replaced by empty
+        // prefs instead of crashing every start; without this one bad file is a permanent crash loop
+        corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+            android.util.Log.e("LumenTV", "lumen_ui_prefs was corrupt and has been reset", it)
+            androidx.datastore.preferences.core.emptyPreferences()
+        },
+    )
 
     private val SHOW_CLOCK = booleanPreferencesKey("show_clock")
     private val SHOW_WEATHER = booleanPreferencesKey("show_weather")

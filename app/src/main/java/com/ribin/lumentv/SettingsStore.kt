@@ -82,7 +82,15 @@ fun LumenConfig.jellyfinActive(): Boolean = jellyfinReady() && !jellyfinPaused
 
 /** DataStore-backed settings store for backend credentials. */
 object SettingsStore {
-    private val Context.dataStore by preferencesDataStore(name = "lumen_settings")
+    private val Context.dataStore by preferencesDataStore(
+        name = "lumen_settings",
+        // a file that can't be parsed (e.g. zero-filled by a reboot mid-write) is replaced by empty
+        // prefs instead of crashing every start; without this one bad file is a permanent crash loop
+        corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+            android.util.Log.e("LumenTV", "lumen_settings was corrupt and has been reset", it)
+            androidx.datastore.preferences.core.emptyPreferences()
+        },
+    )
 
     private val JELLYFIN_URL = stringPreferencesKey("jellyfin_url")
     private val JELLYFIN_USER = stringPreferencesKey("jellyfin_user")
