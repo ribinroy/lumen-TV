@@ -113,6 +113,8 @@ private const val DEMO_WEATHER = false // real weather from Open-Meteo
 private const val WEATHER_EVERY_MS = 30 * 60 * 1000L
 private const val WEATHER_RETRY_MIN_MS = 60_000L
 private const val WEATHER_RETRY_MAX_MS = 10 * 60 * 1000L
+private const val MEDIA_EVERY_MS = 5 * 60 * 1000L
+private const val MEDIA_RETRY_MIN_MS = 10_000L
 
 /**
  * Fresh = in the wanted unit and fetched less than a refresh interval ago. A fetch time in
@@ -127,7 +129,11 @@ enum class NetStatus { CONNECTED, ATTENTION, DISCONNECTED }
 private fun netStatus(ctx: Context): NetStatus {
     val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return NetStatus.DISCONNECTED
     val net = cm.activeNetwork ?: return NetStatus.DISCONNECTED
-    val caps = cm.getNetworkCapabilities(net) ?: return NetStatus.DISCONNECTED
+    return netStatus(cm.getNetworkCapabilities(net))
+}
+
+private fun netStatus(caps: NetworkCapabilities?): NetStatus {
+    if (caps == null) return NetStatus.DISCONNECTED
     val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     return when {
@@ -313,14 +319,30 @@ private fun Dashboard() {
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var clock by remember { mutableStateOf("") }
-    var net by remember { mutableStateOf(NetStatus.CONNECTED) }
-    // C1: clock / network polling only while the launcher is actually in front.
+    // Network, live: the system tells us the moment the default network changes (no polling
+    // gap). onlineEpoch counts every step up (offline -> limited -> online); the media and
+    // weather loops are keyed on it, so they fetch at once instead of waiting out a backoff.
+    var net by remember { mutableStateOf(netStatus(ctx)) }
+    var onlineEpoch by remember { mutableStateOf(0) }
+    val setNet: (NetStatus) -> Unit = { s -> if (s.ordinal < net.ordinal) onlineEpoch++; net = s }
+    DisposableEffect(ctx) {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(n: android.net.Network, caps: NetworkCapabilities) = setNet(netStatus(caps))
+            override fun onLost(n: android.net.Network) = setNet(NetStatus.DISCONNECTED)
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(cb, android.os.Handler(android.os.Looper.getMainLooper())) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(cb) } }
+    }
+    // C1: clock ticking (and a slow network backstop, should a callback ever be missed) only
+    // while the launcher is actually in front.
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            setNet(withContext(Dispatchers.IO) { netStatus(ctx) }) // back in front / woken up: re-read now
             // respects the system 12/24h setting and locale instead of hardcoding HH:mm
             val fmt = android.text.format.DateFormat.getTimeFormat(ctx)
             launch { while (true) { clock = fmt.format(Date()); delay(1000) } }
-            while (true) { net = withContext(Dispatchers.IO) { netStatus(ctx) }; delay(5000) }
+            while (true) { delay(15_000); setNet(withContext(Dispatchers.IO) { netStatus(ctx) }) }
         }
     }
     // null until DataStore has been read, so nothing runs twice with default settings
@@ -330,7 +352,9 @@ private fun Dashboard() {
 
     var weather by remember { mutableStateOf(WeatherState()) }
     val unit = uiOrNull?.tempUnit
-    LaunchedEffect(lifecycleOwner, unit) {
+    // restarted when the network comes back (onlineEpoch): a stale or missing forecast is
+    // fetched right away instead of after the current retry delay
+    LaunchedEffect(lifecycleOwner, unit, onlineEpoch) {
         if (unit == null) return@LaunchedEffect // wait for the real setting: no double fetch at startup
         if (DEMO_WEATHER) {
             val demo = listOf(WeatherState(Weather.CLEAR, 21))
@@ -392,14 +416,35 @@ private fun Dashboard() {
     var media by remember { mutableStateOf(emptyList<MediaItem>()) }
     var configured by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
-    val reloadMedia: suspend () -> Unit = {
-        media = MediaRepository.loadContinueWatching(ctx)
+    var restoreAfterRefresh by remember { mutableStateOf(false) }
+    var cacheTried by remember { mutableStateOf(false) }
+    /** One load; false when a server in use could not be reached. */
+    val reloadMedia: suspend () -> Boolean = {
+        val load = MediaRepository.loadHome(ctx)
         configured = MediaRepository.isConfigured(ctx)
-        StartupTrace.mark("media loaded (${media.size})")
+        // A failed load is incomplete (offline, server asleep): keep the cards already on
+        // screen rather than drop titles; they are replaced by the next complete load.
+        if (!load.failed || media.isEmpty()) media = load.items
+        else restoreAfterRefresh = false // nothing changed: focus is still where it was
+        if (!load.failed) MediaCache.write(ctx, load.items)
+        StartupTrace.mark("media loaded (${media.size}${if (load.failed) ", a server failed" else ""})")
+        !load.failed
     }
-    LaunchedEffect(lifecycleOwner) {
+    // restarted when the network comes back (onlineEpoch): reload at once
+    LaunchedEffect(lifecycleOwner, onlineEpoch) {
+        if (!cacheTried) {
+            cacheTried = true
+            // cold start: the last complete Home from disk shows before the network answers
+            configured = MediaRepository.isConfigured(ctx)
+            MediaCache.read(ctx)?.let { if (media.isEmpty()) media = it }
+        }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { reloadMedia(); delay(5 * 60 * 1000L) }
+            // every 5 min while in front; after a failure retry soon (10 s, 20 s, 40 s ... 5 min)
+            var retryMs = MEDIA_RETRY_MIN_MS
+            while (true) {
+                if (reloadMedia()) { retryMs = MEDIA_RETRY_MIN_MS; delay(MEDIA_EVERY_MS) }
+                else { delay(retryMs); retryMs = (retryMs * 2).coerceAtMost(MEDIA_EVERY_MS) }
+            }
         }
     }
     LaunchedEffect(refreshKey) { if (refreshKey > 0) reloadMedia() }
@@ -416,6 +461,8 @@ private fun Dashboard() {
 
     var ambient by remember { mutableStateOf(DEFAULT_AMBIENT) }
     val firstPoster = remember { FocusRequester() }
+    val navEntry = remember { FocusRequester() } // the dock's first app: Left from the weather / empty page
+    val toNav: () -> Unit = { runCatching { navEntry.requestFocus() } }
     val navSound = rememberNavSound(ui.navSound, navSoundVolume(ui.navSoundLevel)) // shared chime for carousel + dock moves
     // Focus the rail's first item when the content kind changes (empty connect-card <-> posters),
     // NOT on every resume — so returning from an app keeps the last focus.
@@ -460,7 +507,6 @@ private fun Dashboard() {
     val cardFocus = remember { FocusRequester() } // the rail's currently focused card
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) { if (notice != null) { delay(3200); notice = null } }
-    var restoreAfterRefresh by remember { mutableStateOf(false) }
     LaunchedEffect(media) {
         if (restoreAfterRefresh) {
             restoreAfterRefresh = false
@@ -547,6 +593,7 @@ private fun Dashboard() {
                 Txt(statusText, Color(0xFFEEF1F6), 15.sp, FontWeight.Medium,
                     shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1f), 10f))
             }
+            NetLabel(net)
             WifiIcon(net, Modifier.size(15.dp))
         }
         // subtle "update available" chip under the clock (reachable with D-pad Up)
@@ -572,12 +619,20 @@ private fun Dashboard() {
                 onFocusItem = { railFocused = true },
                 onAmbient = { ambient = it },
                 onMove = navSound,
-                header = { WeatherHeader(ui.showWeather, weather, ctx, { railFocused = false; navSound() }, cardFocus, firstPoster) },
+                header = { WeatherHeader(ui.showWeather, weather, ctx, { railFocused = false; navSound() }, cardFocus, firstPoster, toNav) },
             )
         } else {
-            EmptyState(configured, Modifier.align(Alignment.TopStart).padding(start = 70.dp, top = 150.dp))
+            // the page's focus target is its button (firstPoster), so focus always lands somewhere
+            // and Left reaches the dock even with nothing loaded
+            EmptyState(
+                configured, net, firstPoster,
+                onAction = { if (configured) refreshKey++ else openSettings() },
+                onFocused = { railFocused = true; navSound() },
+                onLeft = toNav,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 70.dp, top = 150.dp),
+            )
             Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(GRID_TOP)) {
-                WeatherHeader(ui.showWeather, weather, ctx, { railFocused = false; navSound() }, cardFocus, firstPoster)
+                WeatherHeader(ui.showWeather, weather, ctx, { railFocused = false; navSound() }, cardFocus, firstPoster, toNav)
             }
         }
 
@@ -606,6 +661,7 @@ private fun Dashboard() {
             onToggleHide = toggleHide,
             onExitEdit = { editMode = false },
             onOpenSettings = openSettings,
+            entry = navEntry,
             onNav = { railFocused = false; navSound() },
             // Right / Back leave the panel to the card the user came from (or the first one)
             onLeave = {
@@ -751,7 +807,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawIntroMark(
 }
 
 @Composable
-private fun EmptyState(configured: Boolean, modifier: Modifier = Modifier) {
+private fun EmptyState(
+    configured: Boolean, net: NetStatus, focus: FocusRequester,
+    onAction: () -> Unit, onFocused: () -> Unit, onLeft: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // re-evaluate on each :00 / :30 so the greeting flips without a restart
     var greet by remember { mutableStateOf(greeting()) }
     LaunchedEffect(Unit) {
@@ -763,11 +823,66 @@ private fun EmptyState(configured: Boolean, modifier: Modifier = Modifier) {
     Column(modifier) {
         Txt(greet, Color.White, 40.sp, FontWeight.ExtraBold)
         Spacer(Modifier.height(10.dp))
-        // configured but nothing came back -> likely offline / server asleep (#9)
-        val hint = if (configured) "Can't reach your library — retrying…"
-            else "Connect Plex or Jellyfin in Settings"
+        // configured but nothing came back -> offline, or the server is asleep (#9)
+        val hint = when {
+            !configured -> "Connect Plex or Jellyfin in Settings"
+            net == NetStatus.DISCONNECTED -> "No network — your library loads as soon as Wi-Fi is back"
+            else -> "Can't reach your library — retrying…"
+        }
         Txt(hint, Color(0xFFAEB6C4), 14.sp, FontWeight.Medium)
+        Spacer(Modifier.height(18.dp))
+        PageButton(
+            if (configured) "Try again" else "Open Settings", focus,
+            onClick = onAction, onFocused = onFocused, onLeft = onLeft,
+        )
     }
+}
+
+/** A pill button on the page (empty state): OK acts, Left goes on to the dock. */
+@Composable
+private fun PageButton(text: String, focus: FocusRequester, onClick: () -> Unit, onFocused: () -> Unit, onLeft: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    var downAt by remember { mutableStateOf(-1L) }
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .focusRequester(focus)
+            .onFocusChanged { if (it.isFocused && !focused) onFocused(); focused = it.isFocused }
+            .onKeyEvent { e ->
+                val ev = e.nativeKeyEvent
+                when {
+                    isSelectKey(ev.keyCode) -> handleSelectKey(ev, downAt, { downAt = it }, onClick, onClick)
+                    ev.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { if (ev.action == android.view.KeyEvent.ACTION_DOWN) onLeft(); true }
+                    else -> false
+                }
+            }
+            .focusable()
+            .background(if (focused) Color.White.copy(0.92f) else Color.White.copy(0.08f), shape)
+            .border(1.dp, Color.White.copy(if (focused) 0f else 0.16f), shape)
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+    ) {
+        Txt(text, if (focused) Color(0xFF0A0E16) else Color(0xFFCFE0FF), 12.sp, FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/**
+ * Next to the Wi-Fi icon while there is no (working) connection. A network that is up but
+ * not yet validated reads "Connecting…" for its first seconds (normal right after waking),
+ * then "No internet" if it stays that way.
+ */
+@Composable
+private fun NetLabel(net: NetStatus) {
+    var limitedLong by remember { mutableStateOf(false) }
+    LaunchedEffect(net) {
+        limitedLong = false
+        if (net == NetStatus.ATTENTION) { delay(10_000); limitedLong = true }
+    }
+    val (text, color) = when (net) {
+        NetStatus.CONNECTED -> return
+        NetStatus.DISCONNECTED -> "Wi-Fi not connected" to Color(0xFFFFB0A8)
+        NetStatus.ATTENTION -> (if (limitedLong) "No internet" else "Connecting…") to Color(0xFFE7C27A)
+    }
+    Txt(text, color, 11.sp, FontWeight.SemiBold, maxLines = 1, shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1f), 10f))
 }
 
 @Composable
@@ -849,7 +964,7 @@ internal fun masonryColumns(count: Int): List<List<Pair<Int, androidx.compose.ui
 @Composable
 private fun WeatherHeader(
     show: Boolean, weather: WeatherState, ctx: android.content.Context,
-    onFocused: () -> Unit, cardFocus: FocusRequester, firstPoster: FocusRequester,
+    onFocused: () -> Unit, cardFocus: FocusRequester, firstPoster: FocusRequester, onLeft: () -> Unit,
 ) {
     if (!show || weather.tempC == null) return
     WeatherBand(
@@ -859,6 +974,7 @@ private fun WeatherHeader(
         onLeave = { if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() } },
         // Up from the strip goes on to the status tray (now playing / sleep timer / bell), when it has anything
         modifier = Modifier.upToStatusTray().padding(start = GRID_LEFT, top = 28.dp).width(DESIGN_W - GRID_LEFT - 165.dp),
+        onLeft = onLeft,
     )
 }
 
@@ -1300,6 +1416,8 @@ private fun BoxScope.SideNav(
     onToggleHide: (AppInfo) -> Unit,
     onExitEdit: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** Focus target for entering the dock from elsewhere: its first row. */
+    entry: FocusRequester,
     onNav: () -> Unit,
     onLeave: () -> Unit,
 ) {
@@ -1344,6 +1462,7 @@ private fun BoxScope.SideNav(
                         label = app.label, magnify = magnify(i), editMode = editMode, active = active,
                         icon = { filter -> Image(app.icon, app.label, Modifier.fillMaxSize(), colorFilter = filter) },
                         modifier = Modifier.focusRequester(rows[i])
+                            .then(if (i == 0) Modifier.focusRequester(entry) else Modifier)
                             // where focus returns when this app's menu closes
                             .then(if (app.packageName == appMenu.anchorPkg) Modifier.focusRequester(appMenu.anchor) else Modifier),
                         onFocus = { f -> onRowFocus(i, f); if (f) { onFocusColor(app.color); onNav() } },
@@ -1363,7 +1482,8 @@ private fun BoxScope.SideNav(
                         Txt("⚙", Color.White.copy(0.85f), 9.sp * magnify(count - 1), FontWeight.Normal)
                     }
                 },
-                modifier = Modifier.focusRequester(rows[count - 1]),
+                modifier = Modifier.focusRequester(rows[count - 1])
+                    .then(if (count == 1) Modifier.focusRequester(entry) else Modifier), // no apps: Settings is first
                 onFocus = { f -> onRowFocus(count - 1, f); if (f) onNav() },
                 onClick = { if (!editMode) onOpenSettings() },
                 onLongPress = {},

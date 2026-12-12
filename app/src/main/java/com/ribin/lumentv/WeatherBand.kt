@@ -65,6 +65,8 @@ internal fun WeatherBand(
     onFocused: () -> Unit,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Left from the first hour ("Now"): on to the app dock. */
+    onLeft: () -> Unit = {},
 ) {
     val hours = weather.hours
     var focused by remember { mutableStateOf(false) }
@@ -116,7 +118,7 @@ internal fun WeatherBand(
                         if (ev.action != android.view.KeyEvent.ACTION_DOWN) return@onKeyEvent false
                         when (ev.keyCode) {
                             android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { if (sel < hours.lastIndex) sel++; true }
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { if (sel > 0) sel--; true }
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { if (sel > 0) sel-- else onLeft(); true }
                             android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_BACK -> { onLeave(); true }
                             android.view.KeyEvent.KEYCODE_DPAD_UP -> true
                             else -> false

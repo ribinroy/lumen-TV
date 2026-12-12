@@ -88,14 +88,21 @@ internal fun String.trimUrl(): String = trim().trimEnd('/')
  * Continue Watching source: configured Plex/Jellyfin backends plus Android TV's
  * system Watch Next list. Empty when nothing is available.
  */
+/**
+ * One Home load: the cards, and whether a server in use could not be reached (offline, asleep,
+ * timed out). A failed load is incomplete: Home keeps what it already shows instead.
+ */
+data class HomeLoad(val items: List<MediaItem>, val failed: Boolean)
+
 object MediaRepository {
     /**
      * Reads saved backend config and fetches Continue Watching from Jellyfin,
-     * Plex and Watch Next concurrently. Failed sources contribute nothing.
+     * Plex and Watch Next concurrently. Failed sources contribute nothing, and set [HomeLoad.failed].
      */
-    suspend fun loadContinueWatching(context: Context): List<MediaItem> {
+    suspend fun loadHome(context: Context): HomeLoad {
         var newItems: List<MediaItem> = emptyList()
-        if (com.ribin.lumentv.demo.DemoMode.active) return com.ribin.lumentv.demo.DemoMode.items()
+        var failed = false
+        if (com.ribin.lumentv.demo.DemoMode.active) return HomeLoad(com.ribin.lumentv.demo.DemoMode.items(), false)
         val config = SettingsStore.read(context)
 
         // LumenPlay installed: take its Home (merged titles, its order, local resume progress,
@@ -123,20 +130,21 @@ object MediaRepository {
         } else coroutineScope {
             val jellyfin = async {
                 if (config.jellyfinActive()) {
-                    JellyfinClient.continueWatching(
+                    JellyfinClient.continueWatchingResult(
                         config.jellyfinUrl, config.jellyfinUserId, config.jellyfinToken,
-                    )
+                    ).getOrElse { failed = true; emptyList() }
                 } else emptyList()
             }
             val plex = async {
                 if (config.plexActive()) {
-                    PlexClient.onDeck(config.plexUrl, config.plexToken)
+                    PlexClient.onDeckResult(config.plexUrl, config.plexToken).getOrElse { failed = true; emptyList() }
                 } else emptyList()
             }
             // Emby (imported from LumenPlay) speaks Jellyfin's API
             val emby = async {
                 if (config.embyActive()) {
-                    JellyfinClient.continueWatching(config.embyUrl, config.embyUserId, config.embyToken, Origin.EMBY)
+                    JellyfinClient.continueWatchingResult(config.embyUrl, config.embyUserId, config.embyToken, Origin.EMBY)
+                        .getOrElse { failed = true; emptyList() }
                 } else emptyList()
             }
             val wn = async { WatchNextClient.load(context) }
@@ -167,7 +175,7 @@ object MediaRepository {
         // (already sorted most-recently-engaged first), minus rows the user removed.
         // New (recently added, not started) titles lead, then Continue Watching.
         val hidden = UiPrefs.read(context).hiddenWatchNext
-        return (newItems + apiItems + watchNextOnly).filter { it.hideKey !in hidden }
+        return HomeLoad((newItems + apiItems + watchNextOnly).filter { it.hideKey !in hidden }, failed)
     }
 
     private const val MAX_NEW = 6
