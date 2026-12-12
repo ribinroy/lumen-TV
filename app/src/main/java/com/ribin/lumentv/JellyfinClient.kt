@@ -69,7 +69,15 @@ object JellyfinClient {
         token: String,
         /** [Origin.EMBY] for an Emby server (same API): cards say "Emby", fall back to its app. */
         origin: Origin = Origin.JELLYFIN,
-    ): List<MediaItem> = withContext(Dispatchers.IO) {
+    ): List<MediaItem> = continueWatchingResult(baseUrl, userId, token, origin).getOrElse { emptyList() }
+
+    /** Like [continueWatching] but reports failures (Home keeps its last good rail on one). */
+    suspend fun continueWatchingResult(
+        baseUrl: String,
+        userId: String,
+        token: String,
+        origin: Origin = Origin.JELLYFIN,
+    ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val base = baseUrl.trimUrl()
             val url = "$base/Users/$userId/Items/Resume" +
@@ -88,10 +96,7 @@ object JellyfinClient {
                     runCatching { parseItem(base, token, items.getJSONObject(i), origin) }.getOrNull()
                 }
             }
-        }.getOrElse {
-            Log.w(TAG, "continueWatching failed", it)
-            emptyList()
-        }
+        }.onFailure { Log.w(TAG, "continueWatching failed", it) }
     }
 
     /**
