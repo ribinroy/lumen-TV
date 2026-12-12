@@ -82,7 +82,7 @@ object JellyfinClient {
             val base = baseUrl.trimUrl()
             val url = "$base/Users/$userId/Items/Resume" +
                 "?Limit=16&MediaTypes=Video" +
-                "&Fields=ProductionYear,SeriesName,ParentIndexNumber,IndexNumber,ProviderIds"
+                "&Fields=ProductionYear,SeriesName,ParentIndexNumber,IndexNumber,ProviderIds,ParentBackdropImageTags"
             val req = Request.Builder()
                 .url(url)
                 .header("X-Emby-Token", token)
@@ -108,7 +108,7 @@ object JellyfinClient {
             val base = baseUrl.trimUrl()
             val url = "$base/Users/$userId/Items/Latest" +
                 "?Limit=40&IncludeItemTypes=Movie,Episode&GroupItems=false&EnableUserData=true" +
-                "&Fields=ProductionYear,SeriesName,ParentIndexNumber,IndexNumber,ProviderIds,DateCreated"
+                "&Fields=ProductionYear,SeriesName,ParentIndexNumber,IndexNumber,ProviderIds,DateCreated,ParentBackdropImageTags"
             val req = Request.Builder().url(url)
                 .header("X-Emby-Token", token)
                 .header("Accept", "application/json")
@@ -170,7 +170,15 @@ object JellyfinClient {
 
         // Episodes show the series poster when available.
         val imageId = if (isEpisode) obj.optString("SeriesId").ifBlank { id } else id
-        val posterUrl = "$base/Items/$imageId/Images/Primary?maxHeight=450&quality=90"
+        // The image's tag goes into the URL: a picture changed on the server then gets a new URL,
+        // so the image cache can't keep showing the old one (same URL = same cached bitmap).
+        val firstTag = { o: org.json.JSONArray? -> o?.optString(0)?.takeIf { it.isNotBlank() } }
+        val primaryTag = if (isEpisode) obj.optString("SeriesPrimaryImageTag").ifBlank { null }
+            else obj.optJSONObject("ImageTags")?.optString("Primary")?.ifBlank { null }
+        val backdropTag = firstTag(obj.optJSONArray("BackdropImageTags")).takeUnless { isEpisode }
+            ?: firstTag(obj.optJSONArray("ParentBackdropImageTags"))
+        val tagged = { tag: String? -> if (tag != null) "&tag=" + java.net.URLEncoder.encode(tag, "UTF-8") else "" }
+        val posterUrl = "$base/Items/$imageId/Images/Primary?maxHeight=450&quality=90" + tagged(primaryTag)
 
         return MediaItem(
             id = id,
@@ -179,7 +187,7 @@ object JellyfinClient {
             year = year,
             posterUrl = posterUrl,
             // series fanart for an episode; a 404 just leaves the poster in the wide card
-            backdropUrl = "$base/Items/$imageId/Images/Backdrop?maxWidth=960&quality=85",
+            backdropUrl = "$base/Items/$imageId/Images/Backdrop?maxWidth=960&quality=85" + tagged(backdropTag),
             progress = progress,
             color = Color(0xFF3A5A7A),
             source = if (origin == Origin.EMBY) "Emby" else "Jellyfin",
