@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Network security for LumenTV.
+
+  Base: cleartext stays allowed, as android:usesCleartextTraffic="true" did (a network security
+  config replaces that attribute). Plex / Jellyfin / Emby on the LAN are often plain http, and
+  CleartextGuard (MediaRepository.kt) already refuses http to any public host in code.
+
+  Certificate pinning for the public services the app itself talks to: Plex sign-in, the GitHub
+  updater (API + release downloads, which redirect to githubusercontent.com), and weather. The
+  pins are ROOT CAs (SPKI SHA-256): each host's current root plus backups across the big CA
+  families, so a routine certificate renewal or a move between these CAs keeps working while
+  the ~140 other CAs a device trusts are refused for these hosts.
+
+  The user's own servers (LAN addresses, *.plex.direct) are deliberately NOT pinned: each one
+  has its own certificate.
+
+  Expiration: after this date Android stops enforcing the pins (they fail open, never closed),
+  so a stale list can't break updates or sign-in. Refresh the pins and the date before then
+  (current roots: plex.tv DigiCert G2, github.com USERTrust ECC, githubusercontent.com +
+  api.open-meteo.com ISRG X1, ipapi.co GlobalSign Root CA).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config>
+        <domain includeSubdomains="false">plex.tv</domain>
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="false">api.open-meteo.com</domain>
+        <domain includeSubdomains="false">ipapi.co</domain>
+        <pin-set expiration="2027-12-31">
+            <!-- DigiCert Global Root G2 / Global Root CA / Global Root G3 -->
+            <pin digest="SHA-256">i7WTqTvh0OioIruIfFR4kMPnBqrS2rdiVPl/s2uC/CY=</pin>
+            <pin digest="SHA-256">r/mIkG3eEpVdm+u/ko/cwxzOMo1bk4TyHIlByibiA5E=</pin>
+            <pin digest="SHA-256">uUwZgwDOxcBXrQcntwu+kYFpkiVkOaezL0WYEZ3anJc=</pin>
+            <!-- Sectigo: USERTrust ECC / USERTrust RSA Certification Authority -->
+            <pin digest="SHA-256">ICGRfpgmOUXIWcQ/HXPLQTkFPEFPoDyjvH7ohhQpjzs=</pin>
+            <pin digest="SHA-256">x4QzPSC810K5/cMjb05Qm4k3Bw5zBn4lTdO/nEW/Td4=</pin>
+            <!-- Let's Encrypt: ISRG Root X1 -->
+            <pin digest="SHA-256">C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</pin>
+            <!-- GlobalSign Root CA / Root CA - R3 -->
+            <pin digest="SHA-256">K87oWBWM9UZfyddvDfoxL+8lpNyoUB2ptGtn0fv6G2Q=</pin>
+            <pin digest="SHA-256">cGuxAXyFXFkWm61cF4HPWX8S0srS9j0aSqN0k4AP+4A=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

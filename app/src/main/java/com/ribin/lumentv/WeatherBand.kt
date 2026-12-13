@@ -69,6 +69,8 @@ internal fun WeatherBand(
     onLeft: () -> Unit = {},
 ) {
     val hours = weather.hours
+    // the configuration's locale (observable): day names follow a language change
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     var focused by remember { mutableStateOf(false) }
     var sel by remember { mutableIntStateOf(0) }
     val list = rememberLazyListState()
@@ -147,7 +149,7 @@ internal fun WeatherBand(
                     // room after the last hour, so the final hours can scroll out of the right fade
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp, end = 220.dp),
                 ) {
-                    val rows = withDayMarks(hours)
+                    val rows = withDayMarks(hours, locale)
                     itemsIndexed(rows, key = { _, r -> r.key }) { _, r ->
                         when (r) {
                             is BandRow.Day -> DayMark(r.label)
@@ -167,7 +169,7 @@ internal fun WeatherBand(
                 val unit = weather.unit
                 val wind = if (unit == "F") "mph" else "km/h"
                 val text = buildString {
-                    append(h.time.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()))
+                    append(h.time.dayOfWeek.getDisplayName(TextStyle.SHORT, locale))
                     append(" "); append(hourLabel(h, is24h, minutes = true))
                     append(" · ${h.temp}° · ${h.condition}")
                     h.feelsLike?.let { append(" · feels like $it°") }
@@ -186,10 +188,10 @@ private sealed class BandRow(val key: String) {
 }
 
 /** Hours with a small day marker inserted before each midnight. */
-private fun withDayMarks(hours: List<HourForecast>): List<BandRow> = buildList {
+private fun withDayMarks(hours: List<HourForecast>, locale: Locale): List<BandRow> = buildList {
     hours.forEachIndexed { i, h ->
         if (i > 0 && h.time.hour == 0) {
-            add(BandRow.Day(h.time.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase(), i))
+            add(BandRow.Day(h.time.dayOfWeek.getDisplayName(TextStyle.SHORT, locale).uppercase(locale), i))
         }
         add(BandRow.Hour(h, i))
     }
