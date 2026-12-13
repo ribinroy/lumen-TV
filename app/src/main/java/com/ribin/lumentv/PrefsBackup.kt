@@ -14,6 +14,8 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,10 +41,29 @@ internal object PrefsBackup {
 
     fun exists(ctx: Context, name: String) = file(ctx, name).baseFile.exists()
 
-    /** Mirror [prefs]. An empty set is never written: it would wipe the copy a reset needs. */
-    suspend fun write(ctx: Context, name: String, prefs: Preferences) = withContext(Dispatchers.IO) {
+    // One lock per backup: two settings changes in quick succession would otherwise write the
+    // same AtomicFile at once (interleaved / corrupt) or finish out of order (older one wins).
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
+    private fun lock(name: String) = locks.getOrPut(name) { Mutex() }
+
+    /**
+     * Mirror the store's contents, read through [current] under this backup's lock, so the
+     * latest state always wins whatever order concurrent edits finish in. An empty set is never
+     * written: it would wipe the copy a reset needs.
+     */
+    suspend fun write(ctx: Context, name: String, current: suspend () -> Preferences) = withContext(Dispatchers.IO) {
+        lock(name).withLock { writeLocked(ctx, name, current()) }
+    }
+
+    /** First start of a version with backups: copy the current contents once (same lock as [write]). */
+    suspend fun ensure(ctx: Context, name: String, current: suspend () -> Preferences) = withContext(Dispatchers.IO) {
+        lock(name).withLock { if (!exists(ctx, name)) writeLocked(ctx, name, current()) }
+    }
+
+    private fun writeLocked(ctx: Context, name: String, prefs: Preferences) {
         val map = prefs.asMap()
-        if (map.isEmpty()) return@withContext
+        if (map.isEmpty()) return
         val json = JSONObject()
         for ((key, value) in map) {
             val entry = when (value) {
@@ -58,7 +79,7 @@ internal object PrefsBackup {
             json.put(key.name, entry)
         }
         val f = file(ctx, name)
-        val out = runCatching { f.startWrite() }.getOrNull() ?: return@withContext
+        val out = runCatching { f.startWrite() }.getOrNull() ?: return
         runCatching {
             out.write(json.toString().toByteArray(Charsets.UTF_8))
             f.finishWrite(out)

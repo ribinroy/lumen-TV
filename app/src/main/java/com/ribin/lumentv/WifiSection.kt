@@ -201,7 +201,10 @@ private class WifiController(private val app: Context) {
                     }
                     readNetworks()
                 }
-                else -> refresh() // Wi-Fi on/off, connected/disconnected, signal, Location on/off
+                // every few seconds: only the current connection / signal changes, so don't
+                // re-read and regroup the whole scan list on the main thread
+                WifiManager.RSSI_CHANGED_ACTION -> readLink()
+                else -> refresh() // Wi-Fi on/off, connected/disconnected, Location on/off
             }
         }
     }
@@ -292,6 +295,10 @@ private class WifiController(private val app: Context) {
     @Suppress("DEPRECATION") // ScanResult.SSID: the replacement is API 33+
     private fun readNetworks() {
         if (!link.wifiOn || !hasPermission || !locationOn) { networks = emptyList(); return }
+        // checked again right here, not only via the cached flag: it can be revoked meanwhile
+        if (app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            networks = emptyList(); return
+        }
         val results = runCatching { wifi?.scanResults }.getOrNull().orEmpty()
         networks = results
             .filter { !it.SSID.isNullOrEmpty() } // hidden networks have no name to show

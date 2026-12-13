@@ -1,8 +1,10 @@
 package com.ribin.lumentv
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -99,11 +101,17 @@ object MediaRepository {
      * Reads saved backend config and fetches Continue Watching from Jellyfin,
      * Plex and Watch Next concurrently. Failed sources contribute nothing, and set [HomeLoad.failed].
      */
-    suspend fun loadHome(context: Context): HomeLoad {
+    suspend fun loadHome(context: Context): HomeLoad = withContext(Dispatchers.Default) {
+        // Called from the UI (a LaunchedEffect): the network calls switch to IO themselves, but
+        // decoding, merging and filtering are CPU work that mustn't run on the stick's main thread.
+        if (com.ribin.lumentv.demo.DemoMode.active) return@withContext HomeLoad(com.ribin.lumentv.demo.DemoMode.items(), false)
         var newItems: List<MediaItem> = emptyList()
-        var failed = false
-        if (com.ribin.lumentv.demo.DemoMode.active) return HomeLoad(com.ribin.lumentv.demo.DemoMode.items(), false)
+        // set from the parallel source calls (Dispatchers.Default threads): atomic, true only
+        val anyFailed = java.util.concurrent.atomic.AtomicBoolean(false)
         val config = SettingsStore.read(context)
+        // a server is configured but its token can't be decrypted: incomplete, not "nothing there"
+        if (config.decryptFailed) anyFailed.set(true)
+        val ui = UiPrefs.read(context) // once per load
 
         // LumenPlay installed: take its Home (merged titles, its order, local resume progress,
         // watched state) so both apps agree. Missing / too old / slow → fetch ourselves below.
@@ -117,11 +125,13 @@ object MediaRepository {
         // An EMPTY Home from LumenPlay isn't trusted: it answers with empty rows when its own load
         // failed (e.g. asked right after boot, before Wi-Fi) or before it has loaded at all, and
         // that kept Home on "Can't reach your library" while the servers were fine. Then we ask
-        // the servers ourselves, as when LumenPlay is missing.
-        val linked = if (allFromLumenPlay && LumenPlayLink.isAvailable(context)) {
+        // the servers ourselves, as when LumenPlay is missing — unless the servers just confirmed
+        // that the library really is empty (see [emptyConfirmedUntil]).
+        val fromLumenPlay = if (allFromLumenPlay && LumenPlayLink.isAvailable(context)) {
             HomeLinkCodec.decode(LumenPlayLink.home(context), access)
-                ?.takeIf { it.continueWatching.isNotEmpty() || it.recentlyAdded.isNotEmpty() }
         } else null
+        val lumenPlayEmpty = fromLumenPlay != null && fromLumenPlay.continueWatching.isEmpty() && fromLumenPlay.recentlyAdded.isEmpty()
+        val linked = fromLumenPlay?.takeIf { !lumenPlayEmpty || System.currentTimeMillis() < emptyConfirmedUntil }
         android.util.Log.i("MediaRepository", if (linked != null) "home from LumenPlay: continue=${linked.continueWatching.size} recent=${linked.recentlyAdded.size}" else "home from servers (LumenPlay link not used: allFromLumenPlay=$allFromLumenPlay)")
 
         // Fetch everything concurrently. Watch Next needs no server config, so it
@@ -130,44 +140,58 @@ object MediaRepository {
             // LumenPlay's own Home: same titles, order and progress as LumenPlay shows
             val wn = async { WatchNextClient.load(context) }
             val cw = linked.continueWatching
-            if (UiPrefs.read(context).showNew) newItems = newFromLinked(linked.recentlyAdded, cw)
+            if (ui.showNew) newItems = newFromLinked(linked.recentlyAdded, cw)
             Pair(cw, wn.await())
         } else coroutineScope {
             val jellyfin = async {
                 if (config.jellyfinActive()) {
                     JellyfinClient.continueWatchingResult(
                         config.jellyfinUrl, config.jellyfinUserId, config.jellyfinToken,
-                    ).getOrElse { failed = true; emptyList() }
+                    ).getOrElse { anyFailed.set(true); emptyList() }
                 } else emptyList()
             }
             val plex = async {
                 if (config.plexActive()) {
-                    PlexClient.onDeckResult(config.plexUrl, config.plexToken).getOrElse { failed = true; emptyList() }
+                    PlexClient.onDeckResult(config.plexUrl, config.plexToken).getOrElse { anyFailed.set(true); emptyList() }
                 } else emptyList()
             }
             // Emby (imported from LumenPlay) speaks Jellyfin's API
             val emby = async {
                 if (config.embyActive()) {
                     JellyfinClient.continueWatchingResult(config.embyUrl, config.embyUserId, config.embyToken, Origin.EMBY)
-                        .getOrElse { failed = true; emptyList() }
+                        .getOrElse { anyFailed.set(true); emptyList() }
                 } else emptyList()
             }
             val wn = async { WatchNextClient.load(context) }
-            val showNew = UiPrefs.read(context).showNew
+            // a failed Recently Added makes the load incomplete too (else the cache loses its cards)
             val jfNew = async {
-                if (showNew && config.jellyfinActive()) JellyfinClient.recentlyAdded(config.jellyfinUrl, config.jellyfinUserId, config.jellyfinToken)
-                else emptyList()
+                if (ui.showNew && config.jellyfinActive()) {
+                    JellyfinClient.recentlyAdded(config.jellyfinUrl, config.jellyfinUserId, config.jellyfinToken)
+                        .getOrElse { anyFailed.set(true); emptyList() }
+                } else emptyList()
             }
             val plexNew = async {
-                if (showNew && config.plexActive()) PlexClient.recentlyAdded(config.plexUrl, config.plexToken) else emptyList()
+                if (ui.showNew && config.plexActive()) {
+                    PlexClient.recentlyAdded(config.plexUrl, config.plexToken).getOrElse { anyFailed.set(true); emptyList() }
+                } else emptyList()
             }
             val embyNew = async {
-                if (showNew && config.embyActive()) JellyfinClient.recentlyAdded(config.embyUrl, config.embyUserId, config.embyToken, origin = Origin.EMBY)
-                else emptyList()
+                if (ui.showNew && config.embyActive()) {
+                    JellyfinClient.recentlyAdded(config.embyUrl, config.embyUserId, config.embyToken, origin = Origin.EMBY)
+                        .getOrElse { anyFailed.set(true); emptyList() }
+                } else emptyList()
             }
             val cw = mergeAcrossServers(jellyfin.await() + plex.await() + emby.await())
             newItems = newestFirst(jfNew.await() + plexNew.await() + embyNew.await(), cw)
             Pair(cw, wn.await())
+        }
+
+        // LumenPlay said "empty" and the servers agree (complete load, nothing there): believe
+        // LumenPlay's empty answer for a while instead of paying the server fetch on every load.
+        if (lumenPlayEmpty && linked == null) {
+            emptyConfirmedUntil = if (!anyFailed.get() && apiItems.isEmpty() && newItems.isEmpty()) {
+                System.currentTimeMillis() + EMPTY_CONFIRMED_MS
+            } else 0L
         }
 
         // De-dupe Watch Next against the API results by normalized title (case-
@@ -179,9 +203,13 @@ object MediaRepository {
         // API items first (richer metadata/art), then remaining Watch Next
         // (already sorted most-recently-engaged first), minus rows the user removed.
         // New (recently added, not started) titles lead, then Continue Watching.
-        val hidden = UiPrefs.read(context).hiddenWatchNext
-        return HomeLoad((newItems + apiItems + watchNextOnly).filter { it.hideKey !in hidden }, failed)
+        val hidden = ui.hiddenWatchNext
+        HomeLoad((newItems + apiItems + watchNextOnly).filter { it.hideKey !in hidden }, anyFailed.get())
     }
+
+    /** Until when an empty Home from LumenPlay is accepted (the servers confirmed it); 0 = not. */
+    @Volatile private var emptyConfirmedUntil = 0L
+    private const val EMPTY_CONFIRMED_MS = 5 * 60_000L
 
     private const val MAX_NEW = 6
     private const val NEW_DAYS = 14
@@ -217,6 +245,7 @@ object MediaRepository {
 
     private fun String.normalizeTitle(): String = trim().lowercase()
 
+    private val NON_ALNUM = Regex("[^\\p{L}\\p{N}]+")
     private val SXE = Regex("""\bS(\d+)\s*E(\d+)\b""", RegexOption.IGNORE_CASE)
 
     /**
@@ -229,12 +258,18 @@ object MediaRepository {
      */
     internal fun mergeAcrossServers(items: List<MediaItem>): List<MediaItem> {
         if (items.map { it.origin }.distinct().size < 2) return items
-        val groups = ArrayList<MutableList<MediaItem>>()
-        for (item in items) {
-            val group = groups.firstOrNull { g -> g.none { it.origin == item.origin } && g.any { sameTitle(it, item) } }
-            if (group != null) group += item else groups += mutableListOf(item)
+        // fallback keys once per item, not per comparison (the grouping below is O(n²))
+        val keys = items.map { fallbackKey(it) }
+        val groups = ArrayList<MutableList<Int>>() // indices into items / keys
+        for (i in items.indices) {
+            val item = items[i]
+            val group = groups.firstOrNull { g ->
+                g.none { items[it].origin == item.origin } && g.any { sameTitle(items[it], keys[it], item, keys[i]) }
+            }
+            if (group != null) group += i else groups += mutableListOf(i)
         }
-        val merged = groups.map { g ->
+        val merged = groups.map { idx ->
+            val g = idx.map { items[it] }
             val best = g.maxBy { it.lastPlayedMs } // first wins a tie (keeps the source order)
             if (g.size == 1) best else best.copy(alternatives = g.filter { it !== best })
         }
@@ -243,15 +278,14 @@ object MediaRepository {
             .map { it.value }
     }
 
-    private fun sameTitle(a: MediaItem, b: MediaItem): Boolean {
+    /** [ka] / [kb]: the precomputed [fallbackKey] of [a] / [b]. */
+    private fun sameTitle(a: MediaItem, ka: String, b: MediaItem, kb: String): Boolean {
         if (a.looksLikeEpisode != b.looksLikeEpisode) return false
         if (a.providerIds.any { it in b.providerIds }) return true
         // both carry an id of the same scheme and none matched: different titles
         val schemesA = a.providerIds.mapTo(HashSet()) { it.substringBefore(':') }
         if (b.providerIds.any { it.substringBefore(':') in schemesA }) return false
         // a copy without (comparable) ids: normalised title + year / series + SxEy
-        val ka = fallbackKey(a)
-        val kb = fallbackKey(b)
         if (ka == kb) return true
         // a movie whose year one server doesn't know: the title alone
         return !a.looksLikeEpisode && (a.year == null || b.year == null) && ka.substringBefore('|') == kb.substringBefore('|')
@@ -259,7 +293,7 @@ object MediaRepository {
 
     /** Title + year for movies; series + SxEy for episodes (an episode's year varies by server). */
     private fun fallbackKey(m: MediaItem): String {
-        val title = m.title.normalizeTitle().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val title = m.title.normalizeTitle().replace(NON_ALNUM, " ").trim()
         return if (m.looksLikeEpisode) {
             val sxe = SXE.find(m.subtitle)?.let { "s${it.groupValues[1].toInt()}e${it.groupValues[2].toInt()}" } ?: m.subtitle.normalizeTitle()
             "$title|$sxe"
@@ -270,6 +304,7 @@ object MediaRepository {
     suspend fun isConfigured(context: Context): Boolean {
         if (com.ribin.lumentv.demo.DemoMode.active) return true
         val c = SettingsStore.read(context)
-        return c.jellyfinActive() || c.plexActive() || c.embyActive()
+        // an undecryptable token still counts: the server is set up, just unusable right now
+        return c.jellyfinActive() || c.plexActive() || c.embyActive() || c.decryptFailed
     }
 }

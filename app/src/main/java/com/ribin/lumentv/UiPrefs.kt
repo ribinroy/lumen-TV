@@ -90,13 +90,13 @@ object UiPrefs {
 
     /** Every settings change goes through here: saved, then mirrored to the backup. */
     private suspend fun edit(context: Context, block: suspend (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        val saved = context.uiPrefsDataStore.edit(block)
-        PrefsBackup.write(context, UI_PREFS_NAME, saved)
+        context.uiPrefsDataStore.edit(block)
+        PrefsBackup.write(context, UI_PREFS_NAME) { context.uiPrefsDataStore.data.first() }
     }
 
     /** First start of a version with backups: copy the current settings once. */
     suspend fun ensureBackup(context: Context) {
-        if (!PrefsBackup.exists(context, UI_PREFS_NAME)) PrefsBackup.write(context, UI_PREFS_NAME, context.uiPrefsDataStore.data.first())
+        PrefsBackup.ensure(context, UI_PREFS_NAME) { context.uiPrefsDataStore.data.first() }
     }
 
     /** A cache value, falling back to where versions before 0.7.4 kept it (the settings file). */
@@ -120,6 +120,7 @@ object UiPrefs {
     private val HIDDEN_WATCH_NEXT = stringSetPreferencesKey("hidden_watch_next")
     private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
     private val LAST_GEO = stringPreferencesKey("last_geo")
+    private val LAST_GEO_AT = longPreferencesKey("last_geo_at")
     private val WEATHER_CACHE = stringPreferencesKey("weather_cache")
     private val OPEN_IN = stringPreferencesKey("open_in")
     private val SHOW_NEW = booleanPreferencesKey("show_new")
@@ -194,7 +195,12 @@ object UiPrefs {
 
     suspend fun setLastGeo(context: Context, geo: Pair<Double, Double>) {
         setCached(context, LAST_GEO, "${geo.first},${geo.second}")
+        setCached(context, LAST_GEO_AT, System.currentTimeMillis())
     }
+
+    /** When [setLastGeo] last saved a location (epoch ms); 0 = unknown (refresh it). */
+    suspend fun lastGeoAt(context: Context): Long =
+        context.uiCacheDataStore.data.first()[LAST_GEO_AT] ?: 0L
 
     /** Last successful weather result (JSON, see WeatherClient), or null. */
     suspend fun weatherCache(context: Context): String? =

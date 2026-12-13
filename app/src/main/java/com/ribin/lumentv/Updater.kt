@@ -71,7 +71,8 @@ object Updater {
         if (busy is State.Downloading || busy is State.Installing) return
         if (userInitiated) _state.value = State.Checking
         val release = withContext(Dispatchers.IO) { runCatching { fetchLatest() }.onFailure { Log.i(TAG, "check failed: $it") } }
-        UiPrefs.setLastUpdateCheck(context, System.currentTimeMillis())
+        // only a check that got an answer counts: offline at boot must not block checks for a day
+        if (release.isSuccess) UiPrefs.setLastUpdateCheck(context, System.currentTimeMillis())
         _state.value = release.fold(
             onSuccess = { r ->
                 when {
@@ -150,6 +151,8 @@ object Updater {
         }
     }
 
+    private const val MAX_APK_BYTES = 200L * 1024 * 1024
+
     private fun download(context: Context, release: Release): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() } // only ever keep one APK around
@@ -159,7 +162,7 @@ object Updater {
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val body = resp.body ?: error("empty body")
             val total = body.contentLength().takeIf { it > 0 } ?: release.sizeBytes
-            if (total > 200L * 1024 * 1024) error("APK too large")
+            if (total > MAX_APK_BYTES) error("APK too large")
             body.byteStream().use { input ->
                 out.outputStream().use { output ->
                     val buf = ByteArray(64 * 1024)
@@ -168,8 +171,10 @@ object Updater {
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
-                        output.write(buf, 0, n)
                         done += n
+                        // the length may be unknown (or wrong): enforce the cap on what actually arrives
+                        if (done > MAX_APK_BYTES) error("APK too large")
+                        output.write(buf, 0, n)
                         if (total > 0) {
                             val pct = (done * 100 / total).toInt()
                             if (pct != lastPct) { lastPct = pct; _state.value = State.Downloading(release, pct / 100f) }
@@ -196,7 +201,9 @@ object Updater {
         if (archive.longVersionCode <= installed.longVersionCode) return "Already up to date"
         val a = archive.signatures?.toSet().orEmpty()
         val b = installed.signatures?.toSet().orEmpty()
-        if (a.isNotEmpty() && b.isNotEmpty() && a != b) {
+        // no signatures read = can't confirm the signer: refuse rather than pass unchecked
+        if (a.isEmpty() || b.isEmpty()) return "Couldn't verify the downloaded APK's signature"
+        if (a != b) {
             return "This build is signed with a different key (debug vs release) — " +
                 "it can't update in place. Reinstall the release build once to enable updates."
         }

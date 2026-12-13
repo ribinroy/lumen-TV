@@ -33,6 +33,8 @@ class HomeLinkCodecTest {
         assertEquals("Pilot · S1E2", ep.subtitle)
         assertTrue(ep.isEpisode)
         assertEquals(0.25f, ep.progress, 1e-6f)
+        // the hide key follows the real progress (not the 0 the card was first built with)
+        assertEquals("PLEX:101@250", ep.hideKey)
         assertEquals(250_000L, ep.positionMs)
         assertEquals(setOf("imdb:tt123"), ep.providerIds)
         assertEquals("plex://server://machine1/com.plexapp.plugins.library/library/metadata/101?viewOffset=250000", ep.deepLink)

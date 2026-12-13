@@ -108,8 +108,14 @@ data class MediaItem(
      * Key for hiding this row locally ("Remove from Continue Watching"). Includes the
      * progress, so resuming the title later (progress changes) brings it back.
      */
-    val hideKey: String = "${origin.name}:$id@${(progress * 1000).toInt()}",
+    val hideKey: String = hideKeyFor(origin, id, progress),
 )
+
+/**
+ * [MediaItem.hideKey] for these values. `copy(progress = …)` keeps the old key, so code that
+ * changes the progress of a built card must pass `hideKey = hideKeyFor(…)` as well.
+ */
+fun hideKeyFor(origin: Origin, id: String, progress: Float): String = "${origin.name}:$id@${(progress * 1000).toInt()}"
 
 /** This card plus the copies merged behind it. */
 val MediaItem.allCopies: List<MediaItem> get() = listOf(this) + alternatives

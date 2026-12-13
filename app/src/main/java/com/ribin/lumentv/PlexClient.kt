@@ -2,7 +2,12 @@ package com.ribin.lumentv
 
 import android.util.Log
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -16,9 +21,17 @@ object PlexClient {
 
     // machineIdentifier is stable per server, so cache it per (base, token):
     // onDeck() runs on every resume + every 5 min and must NOT re-GET /identity
-    // each time. Only successful lookups are cached, so a failure retries later.
-    @Volatile private var cachedMachineId: String? = null
-    @Volatile private var cachedMachineKey: String? = null
+    // each time. One fetch is shared by concurrent callers (onDeck + recentlyAdded on a cold
+    // load), and a failure is remembered for [ID_RETRY_MS] so an unreachable /identity isn't
+    // asked on every load. All guarded by [idLock].
+    private const val ID_RETRY_MS = 2 * 60_000L
+    private val idLock = Any()
+    private var idKey: String? = null
+    private var idValue: String? = null
+    private var idFailedAt = 0L
+    private var idInFlight: Deferred<String?>? = null
+    // detached: the shared fetch must outlive the first caller (bounded by the client's callTimeout)
+    private val idScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** GET /library/onDeck → Continue Watching items (empty on any failure). */
     suspend fun onDeck(baseUrl: String, token: String): List<MediaItem> =
@@ -36,24 +49,26 @@ object PlexClient {
                 .header("Accept", "application/json")
                 .header("X-Plex-Token", token)
                 .build()
-            val machineId = machineId(base, token)
-            http.newCall(req).execute().use { resp ->
+            // alongside the onDeck request, not before it: only deep links need it (null is fine)
+            val machineIdCall = machineIdAsync(base, token)
+            val metadata = http.newCall(req).execute().use { resp ->
                 val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("onDeck failed: HTTP ${resp.code}")
-                val container = JSONObject(text).optJSONObject("MediaContainer")
-                val metadata = container?.optJSONArray("Metadata") ?: return@use emptyList()
-                (0 until metadata.length()).mapNotNull { i ->
-                    runCatching { parseItem(base, token, machineId, metadata.getJSONObject(i)) }.getOrNull()
-                }
+                JSONObject(text).optJSONObject("MediaContainer")?.optJSONArray("Metadata")
+            } ?: return@runCatching emptyList()
+            val machineId = machineIdCall.await()
+            (0 until metadata.length()).mapNotNull { i ->
+                runCatching { parseItem(base, token, machineId, metadata.getJSONObject(i)) }.getOrNull()
             }
         }.onFailure { Log.w(TAG, "onDeck failed", it) }
     }
 
     /**
      * GET /library/recentlyAdded → titles added in the last [days] days that nobody has
-     * started (empty on any failure). Episodes and seasons collapse to one card per show.
+     * started. Episodes and seasons collapse to one card per show. A failure is reported (not
+     * an empty list), so Home knows its load was incomplete.
      */
-    suspend fun recentlyAdded(baseUrl: String, token: String, days: Int = 14): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun recentlyAdded(baseUrl: String, token: String, days: Int = 14): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val base = baseUrl.trimUrl()
             val req = Request.Builder()
@@ -64,39 +79,49 @@ object PlexClient {
                 .header("X-Plex-Container-Size", "40")
                 .header("X-Plex-Token", token)
                 .build()
-            val machineId = machineId(base, token)
+            val machineIdCall = machineIdAsync(base, token)
             val since = System.currentTimeMillis() - days * 86_400_000L
-            http.newCall(req).execute().use { resp ->
+            val metadata = http.newCall(req).execute().use { resp ->
                 val text = resp.limitedBody()
                 if (!resp.isSuccessful) error("recentlyAdded failed: HTTP ${resp.code}")
-                val metadata = JSONObject(text).optJSONObject("MediaContainer")?.optJSONArray("Metadata") ?: return@use emptyList()
-                (0 until metadata.length()).mapNotNull { i ->
-                    val obj = metadata.getJSONObject(i)
-                    val type = obj.optString("type")
-                    if (type != "movie" && type != "episode" && type != "season") return@mapNotNull null
-                    val added = obj.optLong("addedAt", 0L) * 1000L
-                    val started = obj.optInt("viewCount", 0) > 0 || obj.optLong("viewOffset", 0L) > 0L ||
-                        (type == "season" && obj.optInt("viewedLeafCount", 0) > 0)
-                    if (added < since || started) return@mapNotNull null
-                    runCatching { parseItem(base, token, machineId, obj).copy(isNew = true, addedAtMs = added) }.getOrNull()
-                }
+                JSONObject(text).optJSONObject("MediaContainer")?.optJSONArray("Metadata")
+            } ?: return@runCatching emptyList()
+            val machineId = machineIdCall.await()
+            (0 until metadata.length()).mapNotNull { i ->
+                val obj = metadata.getJSONObject(i)
+                val type = obj.optString("type")
+                if (type != "movie" && type != "episode" && type != "season") return@mapNotNull null
+                val added = obj.optLong("addedAt", 0L) * 1000L
+                val started = obj.optInt("viewCount", 0) > 0 || obj.optLong("viewOffset", 0L) > 0L ||
+                    (type == "season" && obj.optInt("viewedLeafCount", 0) > 0)
+                if (added < since || started) return@mapNotNull null
+                runCatching { parseItem(base, token, machineId, obj).copy(isNew = true, addedAtMs = added) }.getOrNull()
             }
-        }.getOrElse { Log.w(TAG, "recentlyAdded failed", it); emptyList() }
+        }.onFailure { Log.w(TAG, "recentlyAdded failed", it) }
     }
 
     /**
-     * Server machineIdentifier (for building app.plex.tv deep links), cached per
-     * (base, token) so it is fetched once rather than on every onDeck() refresh.
+     * Server machineIdentifier (for building plex:// deep links), cached per (base, token)
+     * so it is fetched once rather than on every onDeck() refresh; see [idLock].
      */
-    private fun machineId(base: String, token: String): String? {
+    private fun machineIdAsync(base: String, token: String): Deferred<String?> = synchronized(idLock) {
         val key = "$base\u0000$token"
-        if (cachedMachineKey == key) return cachedMachineId
-        val fetched = fetchMachineId(base, token)
-        if (fetched != null) {
-            cachedMachineId = fetched
-            cachedMachineKey = key
+        if (idKey == key) {
+            idValue?.let { return CompletableDeferred(it) }
+            if (System.currentTimeMillis() - idFailedAt < ID_RETRY_MS) return CompletableDeferred(null)
+            idInFlight?.takeIf { it.isActive }?.let { return it }
+        } else {
+            idKey = key; idValue = null; idFailedAt = 0L
         }
-        return fetched
+        idScope.async {
+            val fetched = fetchMachineId(base, token)
+            synchronized(idLock) {
+                if (idKey == key) {
+                    if (fetched != null) idValue = fetched else idFailedAt = System.currentTimeMillis()
+                }
+            }
+            fetched
+        }.also { idInFlight = it }
     }
 
     private fun fetchMachineId(base: String, token: String): String? = runCatching {

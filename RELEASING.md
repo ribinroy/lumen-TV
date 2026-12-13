@@ -24,8 +24,8 @@ git push origin v0.4.2
 Optional: also set `version.properties` to the same version (e.g. `0.4.2` / `402`) so local
 builds report it — CI doesn't need it.
 
-The release appears at `https://github.com/ribinroy/lumen-TV/releases` with one
-asset, `lumentv-<version>.apk`. Installed LumenTV builds see it within a day (or right
+The release appears at `https://github.com/ribinroy/lumen-TV/releases` with the APK,
+`lumentv-<version>.apk`, and its checksum, `lumentv-<version>.apk.sha256`. Installed LumenTV builds see it within a day (or right
 away via Settings → About → Check for updates).
 
 ---
@@ -130,25 +130,31 @@ on the updater reads this repo.
 
 ---
 
-## What CI does (`.github/workflows/release.yml`)
+## What CI does
 
-On a pushed `v*` tag:
+**Pull requests** (`.github/workflows/ci.yml`): unit tests, `lintDebug` and a debug build on
+every PR into `main`, using `main`'s Gradle cache.
 
-1. checks the signing secrets exist, checks out, sets up JDK 17 + Android SDK (all actions
-   pinned to commit SHAs),
+**Releases** (`.github/workflows/release.yml`), on a pushed `v*` tag:
+
+1. checks the signing secrets exist, checks out, sets up JDK 17, the Android SDK and Gradle
+   with its dependency/build cache (all actions pinned to commit SHAs; Dependabot proposes
+   updates weekly),
 2. decodes the keystore, sets the version from the tag,
 3. `./gradlew :app:assembleRelease` (R8 minify + resource shrinking),
-4. renames the APK to `lumentv-<version>.apk` and creates the Release `v<version>` in this
-   repo with the workflow's `GITHUB_TOKEN` (`contents: write`).
+4. renames the APK to `lumentv-<version>.apk`, writes its SHA-256 next to it, and creates the
+   Release `v<version>` in this repo with the workflow's `GITHUB_TOKEN` (`contents: write`).
 
-Every push to `main` also builds a debug APK as a workflow artifact (`lumentv-debug-apk`).
+A push to `main` that changes code also builds a debug APK as a workflow artifact
+(`lumentv-debug-apk`); version-bump (`version.properties`) and docs-only pushes skip it, and a
+newer push cancels an older `main` build (tag builds are never cancelled).
 
 **Tip:** pushing more than three tags in one `git push` starts no tag builds (GitHub skips
 the events), which is handy when re-pushing old tags after a history rewrite.
 
 **Updater contract:** the app takes the *first* `*.apk` asset of the latest non-draft,
 non-prerelease release and compares the tag (`v0.3.0`) with its own version. Keep exactly
-one APK per release.
+one APK per release (the `.sha256` file is not an `.apk`, so it doesn't count).
 
 ---
 
