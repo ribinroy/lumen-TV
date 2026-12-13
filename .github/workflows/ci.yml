@@ -1,7 +1,8 @@
 name: CI
 
-# Checks every pull request into main: unit tests, Android lint and a debug build.
-# Releases and the main-branch debug artifact are in release.yml.
+# Unit tests, Android lint and a debug build: on every pull request into main, and on every
+# push to main (a direct push or a merge is checked too). Releases and the main-branch debug
+# artifact are in release.yml.
 #
 # Every third-party action is pinned to a full commit SHA (tag in the trailing comment);
 # Dependabot (.github/dependabot.yml) proposes updates.
@@ -10,13 +11,20 @@ on:
   pull_request:
     branches:
       - main
+  push:
+    branches:
+      - main
+    # a "Version x.y.z" commit or a docs-only push changes no code
+    paths-ignore:
+      - "version.properties"
+      - "**.md"
 
 permissions:
   contents: read
 
-# a new push to the same PR replaces the check that is still running
+# a new push to the same PR (or to main) replaces the check that is still running
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,8 +51,8 @@ jobs:
       - name: Set up Gradle (dependency + build cache)
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          # PRs reuse main's cache but never write their own
-          cache-read-only: true
+          # main refreshes the cache; PRs reuse it but never write their own
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Unit tests, lint, debug build
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug -x lintVitalDebug
