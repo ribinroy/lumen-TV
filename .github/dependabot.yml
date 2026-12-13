@@ -29,3 +29,7 @@ updates:
         versions: [">= 2.4.30"]
       - dependency-name: "org.jetbrains.kotlin:*"
         versions: [">= 2.4.30"]
+      # OkHttp 5 is a major migration of the whole network stack (TLS, interceptors, the
+      # cleartext guard): done deliberately, not as a weekly bump. 4.x updates still come.
+      - dependency-name: "com.squareup.okhttp3:*"
+        update-types: ["version-update:semver-major"]
