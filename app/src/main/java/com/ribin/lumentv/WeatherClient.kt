@@ -1,7 +1,10 @@
 package com.ribin.lumentv
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
@@ -12,11 +15,22 @@ object WeatherClient {
     // Location auto-detected via IP. Only SUCCESSFUL lookups are cached (in memory and
     // persisted), so a failure at boot (no network yet) retries next time instead of
     // pinning the Berlin fallback for the whole process lifetime (C2).
+    // A saved location is used straight away (no ipapi.co round trip before every cold start's
+    // forecast); it is refreshed at most once per [GEO_REFRESH_MS], after the forecast.
     @Volatile private var cachedGeo: Pair<Double, Double>? = null
     private val FALLBACK = 52.52 to 13.405 // Berlin
+    private const val GEO_REFRESH_MS = 24 * 60 * 60 * 1000L
+    private val geoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val geoRefreshing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private suspend fun geo(context: Context): Pair<Double, Double> {
         cachedGeo?.let { return it }
+        runCatching { UiPrefs.lastGeo(context) }.getOrNull()?.let { cachedGeo = it; return it }
+        return lookupGeo(context) ?: FALLBACK // first ever start: nothing saved yet
+    }
+
+    /** Ask ipapi.co; a success is cached and saved (with when). Null on failure. */
+    private suspend fun lookupGeo(context: Context): Pair<Double, Double>? {
         val fresh = runCatching {
             val req = Request.Builder().url("https://ipapi.co/json/").header("User-Agent", "LumenTV/0.1").build()
             http.newCall(req).execute().use { resp ->
@@ -24,13 +38,24 @@ object WeatherClient {
                 val o = JSONObject(resp.limitedBody())
                 o.getDouble("latitude") to o.getDouble("longitude")
             }
-        }.getOrNull()
-        if (fresh != null) {
-            cachedGeo = fresh
-            runCatching { UiPrefs.setLastGeo(context, fresh) }
-            return fresh
+        }.getOrNull() ?: return null
+        cachedGeo = fresh
+        runCatching { UiPrefs.setLastGeo(context, fresh) }
+        return fresh
+    }
+
+    /** In the background: refresh the IP location when the saved one is over a day old. */
+    private fun refreshGeoIfDue(context: Context) {
+        if (!geoRefreshing.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        geoScope.launch {
+            try {
+                val at = runCatching { UiPrefs.lastGeoAt(app) }.getOrDefault(0L)
+                if (System.currentTimeMillis() - at >= GEO_REFRESH_MS) lookupGeo(app)
+            } finally {
+                geoRefreshing.set(false)
+            }
         }
-        return runCatching { UiPrefs.lastGeo(context) }.getOrNull() ?: FALLBACK
     }
 
     /**
@@ -65,7 +90,10 @@ object WeatherClient {
                     utcOffsetSec = root.optInt("utc_offset_seconds", java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000),
                 )
             }
-        }.getOrNull()?.also { w -> runCatching { UiPrefs.setWeatherCache(context, toJson(w).toString()) } }
+        }.getOrNull()?.also { w ->
+            runCatching { UiPrefs.setWeatherCache(context, toJson(w).toString()) }
+            refreshGeoIfDue(context) // the next forecast uses it
+        }
     }
 
     /** The last successful [fetch] as persisted (survives sleep / process death), or null. */

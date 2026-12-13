@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -111,20 +114,40 @@ object LumenPlayLink {
      * its saved Home when at most [maxAgeMs] old, else freshly loaded. Null when LumenPlay is
      * missing / untrusted / too old to know the method, or doesn't answer within [timeoutMs]
      * (the binder call can't be interrupted, so it is awaited detached and simply abandoned).
+     *
+     * At most one call is in flight: a load while one is still running waits on that same call
+     * instead of blocking another thread. After a timeout LumenPlay isn't asked again for
+     * [HOME_BACKOFF_MS] (null at once, so Home goes straight to the servers instead of waiting
+     * the full timeout on every load while LumenPlay is stuck).
      */
     suspend fun home(context: Context, maxAgeMs: Long = 5 * 60_000L, timeoutMs: Long = 15_000L): String? {
-        if (!providerTrusted(context.packageManager)) return null
-        val call = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).async {
-            runCatching {
-                context.contentResolver.call(
-                    Uri.parse("content://${LinkContract.AUTHORITY}"), HomeLinkContract.METHOD_GET_HOME, null,
-                    android.os.Bundle().apply { putLong(HomeLinkContract.EXTRA_MAX_AGE_MS, maxAgeMs) },
-                )?.getString(HomeLinkContract.KEY_PAYLOAD)
-            }.onFailure { Log.w(TAG, "LumenPlay home unavailable: ${it.javaClass.simpleName}") }.getOrNull()
+        if (System.currentTimeMillis() < homeSkipUntil) return null
+        val app = context.applicationContext // the detached call must not hold an Activity
+        if (!providerTrusted(app.packageManager)) return null
+        val call = synchronized(homeLock) {
+            homeCall?.takeIf { it.isActive } ?: homeScope.async {
+                runCatching {
+                    app.contentResolver.call(
+                        Uri.parse("content://${LinkContract.AUTHORITY}"), HomeLinkContract.METHOD_GET_HOME, null,
+                        android.os.Bundle().apply { putLong(HomeLinkContract.EXTRA_MAX_AGE_MS, maxAgeMs) },
+                    )?.getString(HomeLinkContract.KEY_PAYLOAD)
+                }.onFailure { Log.w(TAG, "LumenPlay home unavailable: ${it.javaClass.simpleName}") }.getOrNull()
+            }.also { homeCall = it }
         }
         return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { call.await() }
-            .also { if (it == null && !call.isCompleted) Log.w(TAG, "LumenPlay home: no answer in ${timeoutMs}ms") }
+            .also {
+                if (it == null && !call.isCompleted) {
+                    homeSkipUntil = System.currentTimeMillis() + HOME_BACKOFF_MS
+                    Log.w(TAG, "LumenPlay home: no answer in ${timeoutMs}ms; not asking for ${HOME_BACKOFF_MS / 1000}s")
+                }
+            }
     }
+
+    private const val HOME_BACKOFF_MS = 3 * 60_000L
+    private val homeLock = Any()
+    private val homeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var homeCall: Deferred<String?>? = null // guarded by homeLock
+    @Volatile private var homeSkipUntil = 0L
 
     /** LumenPlay's configured servers ("plex:<id>"), no tokens; null if unavailable. */
     private fun serverKeys(context: Context): Set<String>? {
@@ -155,8 +178,17 @@ object LumenPlayLink {
     private fun providerTrusted(pm: PackageManager): Boolean {
         val info = runCatching { pm.resolveContentProvider(LinkContract.AUTHORITY, 0) }.getOrNull() ?: return false
         val pkg = info.packageName ?: return false
-        return LinkTrust.isTrusted(listOf(pkg), signerDigests(pm, pkg), LinkContract.LUMENPLAY_PACKAGE, LinkContract.LUMENPLAY_CERT_SHA256)
+        // The signature check (signing certs + SHA-256) runs on every Home load, twice: remember
+        // the verdict per install of that package. Any reinstall / update changes lastUpdateTime.
+        val updated = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrNull() ?: return false
+        val key = "$pkg@$updated"
+        trustCache?.let { (k, trusted) -> if (k == key) return trusted }
+        val trusted = LinkTrust.isTrusted(listOf(pkg), signerDigests(pm, pkg), LinkContract.LUMENPLAY_PACKAGE, LinkContract.LUMENPLAY_CERT_SHA256)
+        trustCache = key to trusted
+        return trusted
     }
+
+    @Volatile private var trustCache: Pair<String, Boolean>? = null
 
     private fun signerDigests(pm: PackageManager, pkg: String): List<String> = runCatching {
         val signing = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo ?: return emptyList()

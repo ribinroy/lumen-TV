@@ -86,13 +86,16 @@ internal object HomeLinkCodec {
         val alternatives = (o["alsoOn"] as? JsonArray).orEmpty().mapNotNull { a ->
             (a as? JsonObject)?.let { copy(it, servers) }?.copy(title = title, subtitle = subtitle, year = year, isEpisode = episode)
         }
+        val progress = if (played) 0f else (o.dbl("progress") ?: 0.0).toFloat().coerceIn(0f, 1f)
         return base.copy(
             title = title,
             subtitle = subtitle,
             year = year,
             posterUrl = poster ?: backdrop,
             backdropUrl = backdrop,
-            progress = if (played) 0f else (o.dbl("progress") ?: 0.0).toFloat().coerceIn(0f, 1f),
+            progress = progress,
+            // copy() keeps the key built at progress 0: recompute it for the real progress
+            hideKey = hideKeyFor(base.origin, base.id, progress),
             isEpisode = episode,
             posterHeaders = if (poster != null || backdrop != null) mapOf(access.tokenHeader) else emptyMap(),
             providerIds = (o["ids"] as? JsonArray).orEmpty().mapNotNullTo(HashSet()) { (it as? JsonPrimitive)?.contentOrNull },

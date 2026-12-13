@@ -18,6 +18,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -81,8 +84,9 @@ private fun RainLayer(w: Float, h: Float) {
             tick = t
         }
     }
-    // static condensation (drawn once — cheap, no per-frame cost)
-    Canvas(Modifier.fillMaxSize()) {
+    // static condensation, in its own layer so it is recorded once: sharing the runners' layer
+    // re-recorded all 150 beads (3 draws + a gradient each) on every runner frame
+    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         for (b in beads) drawBead(b.x, b.y, b.r, bright = 0.85f)
     }
     // animated runners + their wet trails
@@ -194,20 +198,17 @@ private fun ClearLayer(w: Float, h: Float) {
     }
     val variant = if (SUN_DEMO) demoVariant else SUN_VARIANT
     val sun = Offset(w * 0.9f, -h * 0.03f)
+    // Gradients built once per size, not per frame: what animates is applied at draw time
+    // (ray alpha via `alpha =`, bloom pulse via scale around the sun), same look as before.
+    val brushes = remember(w, h) { SunBrushes(w, h, sun) }
     Canvas(Modifier.fillMaxSize()) {
         time // subscribe to motes
         val pulse = 0.97f + 0.07f * tri(clock, 6.5f)
         val sway = -2.5f + 5f * tri(clock, 15f)
         val rayRot = 360f * saw(clock, 110f)
         // warm golden-hour atmosphere pooling from the sun corner (all variants)
-        drawRect(
-            brush = Brush.verticalGradient(listOf(Color(0x0CFFD79A), Color(0x03FFC27A), Color.Transparent), startY = 0f, endY = h * 0.68f),
-            size = size,
-        )
-        drawRect(
-            brush = Brush.radialGradient(listOf(Color(0x15FFCE86), Color(0x06FFB866), Color.Transparent), center = sun, radius = (w + h) * 0.6f),
-            size = size,
-        )
+        drawRect(brush = brushes.wash, size = size)
+        drawRect(brush = brushes.pool, size = size)
 
         when (variant) {
             // ---- Variant 1: soft broad sunbeams fanning into the room ----
@@ -229,15 +230,12 @@ private fun ClearLayer(w: Float, h: Float) {
             }
             // ---- Variant 2: clean symmetric sunburst, slowly rotating ----
             2 -> {
-                val rayLen = (w + h) * 1.25f
                 rotate(degrees = rayRot * 0.5f + sway, pivot = sun) {
                     val count = 16
                     for (i in 0 until count) {
                         rotate(degrees = i * (360f / count), pivot = sun) {
                             val a = 0.038f * (0.8f + 0.2f * sin(time * 0.7f + i).toFloat())
-                            drawPath(sunRay, brush = Brush.verticalGradient(
-                                listOf(Color(0xFFFFE8BE).copy(alpha = a), Color.Transparent),
-                                startY = sun.y, endY = sun.y + rayLen * 0.66f))
+                            drawPath(sunRay, brush = brushes.ray, alpha = a)
                         }
                     }
                 }
@@ -247,12 +245,26 @@ private fun ClearLayer(w: Float, h: Float) {
         }
 
         // layered sun bloom (all variants): wide glow -> warm mid -> hot core
-        drawCircle(Brush.radialGradient(listOf(Color(0x14FFD98F), Color(0x05FFC266), Color.Transparent), center = sun, radius = 600f * pulse), radius = 600f * pulse, center = sun)
-        drawCircle(Brush.radialGradient(listOf(Color(0x22FFE2A6), Color(0x07FFD07A), Color.Transparent), center = sun, radius = 280f * pulse), radius = 280f * pulse, center = sun)
-        drawCircle(Brush.radialGradient(listOf(Color(0x4CFFF2D4), Color(0x12FFE0A0), Color.Transparent), center = sun, radius = 110f * pulse), radius = 110f * pulse, center = sun)
+        scale(pulse, pivot = sun) {
+            drawCircle(brushes.bloomWide, radius = 600f, center = sun)
+            drawCircle(brushes.bloomMid, radius = 280f, center = sun)
+            drawCircle(brushes.bloomCore, radius = 110f, center = sun)
+        }
         // dust motes catching the light
         for (m in motes) drawCircle(Color(0xFFFFE6B8).copy(alpha = m.alpha), radius = m.r, center = Offset(m.x, m.y))
     }
+}
+
+/** The sun's gradients for one canvas size (see ClearLayer). */
+private class SunBrushes(w: Float, h: Float, sun: Offset) {
+    val wash = Brush.verticalGradient(listOf(Color(0x0CFFD79A), Color(0x03FFC27A), Color.Transparent), startY = 0f, endY = h * 0.68f)
+    val pool = Brush.radialGradient(listOf(Color(0x15FFCE86), Color(0x06FFB866), Color.Transparent), center = sun, radius = (w + h) * 0.6f)
+    // opaque here; each ray's (animated) alpha is given to drawPath
+    val ray = Brush.verticalGradient(listOf(Color(0xFFFFE8BE), Color.Transparent), startY = sun.y, endY = sun.y + (w + h) * 1.25f * 0.66f)
+    // at pulse 1; the pulse scales them around the sun
+    val bloomWide = Brush.radialGradient(listOf(Color(0x14FFD98F), Color(0x05FFC266), Color.Transparent), center = sun, radius = 600f)
+    val bloomMid = Brush.radialGradient(listOf(Color(0x22FFE2A6), Color(0x07FFD07A), Color.Transparent), center = sun, radius = 280f)
+    val bloomCore = Brush.radialGradient(listOf(Color(0x4CFFF2D4), Color(0x12FFE0A0), Color.Transparent), center = sun, radius = 110f)
 }
 
 @Composable
@@ -294,7 +306,13 @@ private fun MoonLayer(w: Float, h: Float) {
     }
 }
 
-private class Cloud(var x: Float, val y: Float, val rx: Float, val speed: Float, val alpha: Float)
+private class Cloud(var x: Float, val y: Float, val rx: Float, val speed: Float, val alpha: Float) {
+    // built once around the origin; the drift is a translate at draw time (no brush per frame)
+    val brush = Brush.radialGradient(
+        colors = listOf(Color(0xFF8CA0C0).copy(alpha = alpha), Color(0x00000000)),
+        center = Offset.Zero, radius = rx,
+    )
+}
 
 @Composable
 private fun CloudsLayer(w: Float, h: Float) {
@@ -321,14 +339,6 @@ private fun CloudsLayer(w: Float, h: Float) {
     }
     Canvas(Modifier.fillMaxSize()) {
         tick
-        for (c in clouds) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF8CA0C0).copy(alpha = c.alpha), Color(0x00000000)),
-                    center = Offset(c.x, c.y), radius = c.rx,
-                ),
-                radius = c.rx, center = Offset(c.x, c.y),
-            )
-        }
+        for (c in clouds) translate(c.x, c.y) { drawCircle(c.brush, radius = c.rx, center = Offset.Zero) }
     }
 }

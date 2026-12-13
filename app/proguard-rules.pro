@@ -10,17 +10,15 @@
 -renamesourcefileattribute SourceFile
 
 # --- LumenTV ------------------------------------------------------------------
-# No reflection on our own classes: org.json is parsed by hand, DataStore keys
-# are plain strings, activities are kept via the manifest. Nothing to keep here.
+# No reflection on our own classes: JSON is read by hand (org.json, and the
+# kotlinx.serialization JsonElement tree API in HomeLink / LinkModel — no generated
+# serializers), DataStore keys are plain strings, activities are kept via the manifest.
 
 # --- org.json -----------------------------------------------------------------
 # Part of the Android framework (android.jar), never bundled — nothing to keep.
 
-# --- kotlinx.serialization (plugin applied; keep generated serializers if used) --
--keepclassmembers class **$$serializer { *; }
--keepclasseswithmembers class * {
-    kotlinx.serialization.KSerializer serializer(...);
-}
+# --- kotlinx.serialization ------------------------------------------------------
+# Only the JsonElement tree API is used (no plugin, no generated serializers).
 -dontnote kotlinx.serialization.**
 
 # --- OkHttp / Okio -----------------------------------------------------------
@@ -38,7 +36,6 @@
 # (consumer rules ship with kotlinx-coroutines-android; kept for safety)
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
--keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
 
 # --- DataStore (protobuf-lite inside datastore-preferences) ---------------------
 -keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite {

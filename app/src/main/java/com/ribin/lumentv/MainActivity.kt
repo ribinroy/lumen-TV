@@ -58,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.scale
@@ -261,6 +263,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Page up/down (what some remotes send for the wheel) also step the carousel. */
+    // RestrictedApi: lint false positive. androidx.core's ComponentActivity marks its override
+    // of the platform's public Activity.dispatchKeyEvent as library-internal; overriding and
+    // calling super is ordinary Activity API.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (BootLaunch.onKey(event)) return true // any key cancels the pending "open at startup"
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
@@ -280,6 +286,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Inject a D-pad left/right press, throttled so a fast spin doesn't skip wildly. */
+    @android.annotation.SuppressLint("RestrictedApi") // see dispatchKeyEvent above
     private fun stepFocus(forward: Boolean) {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastStepAt < 110L) return
@@ -320,11 +327,21 @@ private fun Dashboard() {
     val lifecycleOwner = LocalLifecycleOwner.current
     var clock by remember { mutableStateOf("") }
     // Network, live: the system tells us the moment the default network changes (no polling
-    // gap). onlineEpoch counts every step up (offline -> limited -> online); the media and
-    // weather loops are keyed on it, so they fetch at once instead of waiting out a backoff.
+    // gap). onlineEpoch counts each arrival at CONNECTED; the media and weather loops are keyed
+    // on it, so they fetch at once instead of waiting out a backoff. The bump waits ~2 s and
+    // needs the link still up then: a flapping link (or offline -> limited) would otherwise
+    // restart the loads on every step and defeat their backoff. The label updates at once.
     var net by remember { mutableStateOf(netStatus(ctx)) }
     var onlineEpoch by remember { mutableStateOf(0) }
-    val setNet: (NetStatus) -> Unit = { s -> if (s.ordinal < net.ordinal) onlineEpoch++; net = s }
+    val netScope = rememberCoroutineScope()
+    var epochJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val setNet: (NetStatus) -> Unit = { s ->
+        if (s == NetStatus.CONNECTED && net != NetStatus.CONNECTED) {
+            epochJob?.cancel()
+            epochJob = netScope.launch { delay(2000); if (net == NetStatus.CONNECTED) onlineEpoch++ }
+        }
+        net = s
+    }
     DisposableEffect(ctx) {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val cb = object : ConnectivityManager.NetworkCallback() {
@@ -418,16 +435,30 @@ private fun Dashboard() {
     var refreshKey by remember { mutableStateOf(0) }
     var restoreAfterRefresh by remember { mutableStateOf(false) }
     var cacheTried by remember { mutableStateOf(false) }
+    // counts applied loads: the focus restore keys on it, so it runs even when a refresh
+    // returns a list equal to the current one (LaunchedEffect(media) would not rerun then)
+    var mediaLoads by remember { mutableStateOf(0) }
+    // load generations: the periodic loop, a network return and a refreshKey bump can overlap,
+    // and an older load finishing last must not bring back a card that was just removed. A
+    // result is applied only if no load that started later has been applied already (so a
+    // newer load that gets cancelled doesn't strand the older one's result either).
+    // [last started, last applied, newest load a pending focus restore must wait for]; main thread only
+    val mediaGen = remember { intArrayOf(0, 0, 0) }
     /** One load; false when a server in use could not be reached. */
     val reloadMedia: suspend () -> Boolean = {
+        val gen = ++mediaGen[0]
         val load = MediaRepository.loadHome(ctx)
-        configured = MediaRepository.isConfigured(ctx)
-        // A failed load is incomplete (offline, server asleep): keep the cards already on
-        // screen rather than drop titles; they are replaced by the next complete load.
-        if (!load.failed || media.isEmpty()) media = load.items
-        else restoreAfterRefresh = false // nothing changed: focus is still where it was
-        if (!load.failed) MediaCache.write(ctx, load.items)
-        StartupTrace.mark("media loaded (${media.size}${if (load.failed) ", a server failed" else ""})")
+        if (gen > mediaGen[1]) {
+            mediaGen[1] = gen
+            configured = MediaRepository.isConfigured(ctx)
+            // A failed load is incomplete (offline, server asleep): keep the cards already on
+            // screen rather than drop titles; they are replaced by the next complete load.
+            if (!load.failed || media.isEmpty()) media = load.items
+            else if (gen > mediaGen[2]) restoreAfterRefresh = false // nothing changed: focus is still where it was
+            if (!load.failed) MediaCache.write(ctx, load.items)
+            mediaLoads++
+            StartupTrace.mark("media loaded (${media.size}${if (load.failed) ", a server failed" else ""})")
+        }
         !load.failed
     }
     // restarted when the network comes back (onlineEpoch): reload at once
@@ -459,7 +490,10 @@ private fun Dashboard() {
         orderApps(apps, ui.appOrder, ui.hiddenApps)
     }
 
-    var ambient by remember { mutableStateOf(DEFAULT_AMBIENT) }
+    // written on every focus move: held as a State and read only inside AmbientGlow's draw,
+    // so a D-pad step redraws the glow layer instead of recomposing the whole dashboard
+    val ambient = remember { mutableStateOf(DEFAULT_AMBIENT) }
+    val ambientColor = remember { { ambient.value } }
     val firstPoster = remember { FocusRequester() }
     val navEntry = remember { FocusRequester() } // the dock's first app: Left from the weather / empty page
     val toNav: () -> Unit = { runCatching { navEntry.requestFocus() } }
@@ -477,8 +511,10 @@ private fun Dashboard() {
     // only pull focus to it if the user was there — never yank them off the dock.)
     var railFocused by remember { mutableStateOf(true) }
     var initialFocusDone by remember { mutableStateOf(false) }
+    // While the user is in the rail, follow it both ways: posters -> empty page (the last card
+    // went: its button holds firstPoster) and empty page -> posters.
     LaunchedEffect(media.isEmpty(), contentShown) {
-        if (contentShown && (!initialFocusDone || (railFocused && media.isNotEmpty()))) {
+        if (contentShown && (!initialFocusDone || railFocused)) {
             if (runCatching { firstPoster.requestFocus() }.isSuccess && media.isNotEmpty()) initialFocusDone = true
         }
     }
@@ -507,11 +543,14 @@ private fun Dashboard() {
     val cardFocus = remember { FocusRequester() } // the rail's currently focused card
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) { if (notice != null) { delay(3200); notice = null } }
-    LaunchedEffect(media) {
-        if (restoreAfterRefresh) {
+    // keyed on every applied load, and only once a load started after the card action has
+    // landed (an older one in flight still shows the removed card)
+    LaunchedEffect(mediaLoads) {
+        if (restoreAfterRefresh && mediaGen[1] > mediaGen[2]) {
             restoreAfterRefresh = false
             delay(60) // let the rail lay out the refreshed items
-            runCatching { cardFocus.requestFocus() }
+            // the card is gone and the rail with it (last card removed): the empty page's button
+            if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() }
         }
     }
     val closeMenu = {
@@ -534,6 +573,7 @@ private fun Dashboard() {
                     else -> "Removed “${item.title}” from Continue Watching"
                 }
                 restoreAfterRefresh = true
+                mediaGen[2] = mediaGen[0] // the refresh below starts after this
                 refreshKey++
             }
         }
@@ -550,10 +590,12 @@ private fun Dashboard() {
     // also scrolls the page back to its very top (MasonryGrid's bring-into-view rule)
     HomeResetEffect {
         editMode = false; menuItem = null; appMenu.dismiss()
+        HomeStatusUi.panelOpen = false // the notifications panel too (focus goes to the first card below)
         delay(30)
         runCatching { firstPoster.requestFocus() }
     }
     BootLaunchEffect() // optional "open at startup" app, once per boot
+    ShimmerClockDriver() // one clock for every poster loading shimmer (AmbientClock.kt)
 
     // Design on a fixed 960x540 dp canvas, then scale it to fit any TV
     // (720p..8K, any density). Keeps proportions identical everywhere.
@@ -569,7 +611,7 @@ private fun Dashboard() {
       ) {
         // Each animated background gets its OWN layer: their ~25 fps redraws then re-record only
         // themselves, not the whole dashboard (cards, text) that shares the parent layer.
-        AmbientGlow(ambient, Modifier.fillMaxSize().graphicsLayer())
+        AmbientGlow(ambientColor, Modifier.fillMaxSize().graphicsLayer())
         if (ui.weatherEffects) WeatherBackground(weather.weather, weather.isDay, Modifier.fillMaxSize().graphicsLayer())
 
         // Everything in front of the animated background lives in ONE cached GPU layer. The
@@ -617,7 +659,7 @@ private fun Dashboard() {
                 Modifier.align(Alignment.TopStart).fillMaxSize(),
                 onLongPress = { menuItem = it },
                 onFocusItem = { railFocused = true },
-                onAmbient = { ambient = it },
+                onAmbient = { ambient.value = it },
                 onMove = navSound,
                 header = { WeatherHeader(ui.showWeather, weather, ctx, { railFocused = false; navSound() }, cardFocus, firstPoster, toNav) },
             )
@@ -653,9 +695,8 @@ private fun Dashboard() {
         SideNav(
             apps = visibleApps,
             editMode = editMode,
-            onFocusColor = { ambient = it; railFocused = false },
+            onFocusColor = { ambient.value = it; railFocused = false },
             onLaunch = { app -> runCatching { ctx.startActivity(app.launch) } },
-            onEnterEdit = { editMode = true },
             appMenu = appMenu,
             onMove = moveApp,
             onToggleHide = toggleHide,
@@ -1365,18 +1406,25 @@ private fun SourceBadge(pkg: String, modifier: Modifier = Modifier, size: androi
 /** Animated shimmer placeholder shown while poster artwork loads. */
 @Composable
 private fun Shimmer(modifier: Modifier = Modifier) {
-    val tr = rememberInfiniteTransition(label = "shimmer")
-    val x by tr.animateFloat(-1f, 2f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "x")
+    // all shimmers share one ~25 fps clock (ShimmerClock), read only in draw, and each sits in
+    // its own layer: a sweep frame re-records this box, not the cached foreground layer
+    DisposableEffect(Unit) {
+        ShimmerClock.users.intValue++
+        onDispose { ShimmerClock.users.intValue-- }
+    }
     Box(
-        modifier.background(Color(0xFF151A24)).drawBehind {
+        modifier.graphicsLayer().background(Color(0xFF151A24)).drawWithCache {
             val w = size.width
-            drawRect(
-                Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(0.1f), Color.Transparent),
-                    start = Offset(x * w, 0f),
-                    end = Offset((x + 0.6f) * w, size.height),
-                ),
+            // one brush per size; the sweep just slides it along x (clamped ends stay clear)
+            val brush = Brush.linearGradient(
+                colors = listOf(Color.Transparent, Color.White.copy(0.1f), Color.Transparent),
+                start = Offset.Zero,
+                end = Offset(0.6f * w, size.height),
             )
+            onDrawBehind {
+                val dx = ShimmerClock.x.floatValue * w
+                translate(left = dx) { drawRect(brush, topLeft = Offset(-dx, 0f), size = size) }
+            }
         },
     )
 }
@@ -1410,7 +1458,6 @@ private fun BoxScope.SideNav(
     editMode: Boolean,
     onFocusColor: (Color) -> Unit,
     onLaunch: (AppInfo) -> Unit,
-    onEnterEdit: () -> Unit,
     appMenu: AppMenuState,
     onMove: (AppInfo, Boolean) -> Unit,
     onToggleHide: (AppInfo) -> Unit,
@@ -1466,7 +1513,14 @@ private fun BoxScope.SideNav(
                             // where focus returns when this app's menu closes
                             .then(if (app.packageName == appMenu.anchorPkg) Modifier.focusRequester(appMenu.anchor) else Modifier),
                         onFocus = { f -> onRowFocus(i, f); if (f) { onFocusColor(app.color); onNav() } },
-                        onClick = { if (editMode) onToggleHide(app) else onLaunch(app) },
+                        onClick = {
+                            if (editMode) {
+                                // hiding drops this icon: same hand-off as the menu's Hide, focus
+                                // goes to the neighbour once it is gone (AppMenu.kt)
+                                appMenu.expectGone(app.packageName, apps)
+                                onToggleHide(app)
+                            } else onLaunch(app)
+                        },
                         onLongPress = { if (!editMode) appMenu.open(app) },
                         onUp = { if (editMode) onMove(app, true) else if (i > 0) runCatching { rows[i - 1].requestFocus() } },
                         onDown = { if (editMode) onMove(app, false) else runCatching { rows[i + 1].requestFocus() } },

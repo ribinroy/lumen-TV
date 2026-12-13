@@ -39,6 +39,11 @@ data class LumenConfig(
     val embyServerName: String = "",
     val embyRemoved: Boolean = false,
     val embyPaused: Boolean = false,
+    /**
+     * A stored token couldn't be decrypted (Keystore key lost / failing): that server reads as
+     * not set up, but it IS configured, so Home must count the load as failed, not "no server".
+     */
+    val decryptFailed: Boolean = false,
 ) {
     override fun toString() =
         "LumenConfig(jellyfinUrl=$jellyfinUrl, jellyfinUser=$jellyfinUser, plexUrl=$plexUrl, " +
@@ -96,13 +101,13 @@ object SettingsStore {
 
     /** Every change goes through here: saved, then mirrored to the backup. */
     private suspend fun edit(context: Context, block: suspend (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        val saved = context.dataStore.edit(block)
-        PrefsBackup.write(context, SETTINGS_NAME, saved)
+        context.dataStore.edit(block)
+        PrefsBackup.write(context, SETTINGS_NAME) { context.dataStore.data.first() }
     }
 
     /** First start of a version with backups: copy the current settings once. */
     suspend fun ensureBackup(context: Context) {
-        if (!PrefsBackup.exists(context, SETTINGS_NAME)) PrefsBackup.write(context, SETTINGS_NAME, context.dataStore.data.first())
+        PrefsBackup.ensure(context, SETTINGS_NAME) { context.dataStore.data.first() }
     }
 
     private val JELLYFIN_URL = stringPreferencesKey("jellyfin_url")
@@ -134,14 +139,22 @@ object SettingsStore {
         val prefs = context.dataStore.data.first()
         val jfStored = prefs[JELLYFIN_TOKEN].orEmpty()
         val plexStored = prefs[PLEX_TOKEN].orEmpty()
+        val embyStored = prefs[EMBY_TOKEN].orEmpty()
         val config = withContext(Dispatchers.IO) {
+            val jfToken = SecretBox.decrypt(jfStored)
+            val plexToken = SecretBox.decrypt(plexStored)
+            val embyToken = SecretBox.decrypt(embyStored)
+            // stored but unreadable ("" back from a non-empty value): configured, yet unusable
+            val lost = listOf(jfStored to jfToken, plexStored to plexToken, embyStored to embyToken)
+                .any { (stored, plain) -> stored.isNotEmpty() && plain.isEmpty() }
+            if (lost) android.util.Log.w("SettingsStore", "a stored server token could not be decrypted")
             LumenConfig(
                 jellyfinUrl = prefs[JELLYFIN_URL].orEmpty(),
                 jellyfinUser = prefs[JELLYFIN_USER].orEmpty(),
-                jellyfinToken = SecretBox.decrypt(jfStored),
+                jellyfinToken = jfToken,
                 jellyfinUserId = prefs[JELLYFIN_USER_ID].orEmpty(),
                 plexUrl = prefs[PLEX_URL].orEmpty(),
-                plexToken = SecretBox.decrypt(plexStored),
+                plexToken = plexToken,
                 jellyfinDeviceId = prefs[JELLYFIN_DEVICE_ID]?.ifBlank { null } ?: DEFAULT_JELLYFIN_DEVICE_ID,
                 plexSource = prefs[PLEX_SOURCE].orEmpty(),
                 jellyfinSource = prefs[JELLYFIN_SOURCE].orEmpty(),
@@ -153,13 +166,14 @@ object SettingsStore {
                 jellyfinPaused = prefs[JELLYFIN_PAUSED] ?: false,
                 embyUrl = prefs[EMBY_URL].orEmpty(),
                 embyUser = prefs[EMBY_USER].orEmpty(),
-                embyToken = SecretBox.decrypt(prefs[EMBY_TOKEN].orEmpty()),
+                embyToken = embyToken,
                 embyUserId = prefs[EMBY_USER_ID].orEmpty(),
                 embyDeviceId = prefs[EMBY_DEVICE_ID]?.ifBlank { null } ?: DEFAULT_JELLYFIN_DEVICE_ID,
                 embySource = prefs[EMBY_SOURCE].orEmpty(),
                 embyServerName = prefs[EMBY_SERVER_NAME].orEmpty(),
                 embyRemoved = prefs[EMBY_REMOVED] ?: false,
                 embyPaused = prefs[EMBY_PAUSED] ?: false,
+                decryptFailed = lost,
             )
         }
         // One-time migration: tokens saved by older builds are plaintext — re-save them

@@ -112,6 +112,8 @@ object LumenPlayInstaller {
         }
     }
 
+    private const val MAX_APK_BYTES = 200L * 1024 * 1024
+
     private fun download(context: Context, version: String, url: String): File {
         val dir = File(context.cacheDir, "lumenplay").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
@@ -121,7 +123,7 @@ object LumenPlayInstaller {
             if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code}")
             val body = resp.body ?: throw java.io.IOException("empty body")
             val total = body.contentLength()
-            if (total > 200L * 1024 * 1024) error("The download is unexpectedly large — not installing")
+            if (total > MAX_APK_BYTES) error("The download is unexpectedly large — not installing")
             body.byteStream().use { input ->
                 out.outputStream().use { output ->
                     val buf = ByteArray(64 * 1024)
@@ -130,8 +132,10 @@ object LumenPlayInstaller {
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
-                        output.write(buf, 0, n)
                         done += n
+                        // the length may be unknown (-1): enforce the cap on what actually arrives
+                        if (done > MAX_APK_BYTES) error("The download is unexpectedly large — not installing")
+                        output.write(buf, 0, n)
                         if (total > 0) {
                             val pct = (done * 100 / total).toInt()
                             if (pct != last) { last = pct; _state.value = State.Downloading(version, pct / 100f) }
