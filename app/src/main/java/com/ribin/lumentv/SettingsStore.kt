@@ -86,11 +86,24 @@ object SettingsStore {
         name = "lumen_settings",
         // a file that can't be parsed (e.g. zero-filled by a reboot mid-write) is replaced by empty
         // prefs instead of crashing every start; without this one bad file is a permanent crash loop
+        // ... and restored from its backup copy (PrefsBackup) rather than reset
         corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
-            android.util.Log.e("LumenTV", "lumen_settings was corrupt and has been reset", it)
-            androidx.datastore.preferences.core.emptyPreferences()
+            PrefsBackup.restore(SETTINGS_NAME, it)
         },
     )
+
+    private const val SETTINGS_NAME = "lumen_settings"
+
+    /** Every change goes through here: saved, then mirrored to the backup. */
+    private suspend fun edit(context: Context, block: suspend (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        val saved = context.dataStore.edit(block)
+        PrefsBackup.write(context, SETTINGS_NAME, saved)
+    }
+
+    /** First start of a version with backups: copy the current settings once. */
+    suspend fun ensureBackup(context: Context) {
+        if (!PrefsBackup.exists(context, SETTINGS_NAME)) PrefsBackup.write(context, SETTINGS_NAME, context.dataStore.data.first())
+    }
 
     private val JELLYFIN_URL = stringPreferencesKey("jellyfin_url")
     private val JELLYFIN_USER = stringPreferencesKey("jellyfin_user")
@@ -156,7 +169,7 @@ object SettingsStore {
         if (migrateJf || migratePlex) runCatching {
             val jfEnc = if (migrateJf) withContext(Dispatchers.IO) { SecretBox.encrypt(jfStored) } else null
             val plexEnc = if (migratePlex) withContext(Dispatchers.IO) { SecretBox.encrypt(plexStored) } else null
-            context.dataStore.edit { p ->
+            edit(context) { p ->
                 // only replace if still the same plaintext (no concurrent save in between)
                 if (jfEnc != null && p[JELLYFIN_TOKEN] == jfStored) p[JELLYFIN_TOKEN] = jfEnc
                 if (plexEnc != null && p[PLEX_TOKEN] == plexStored) p[PLEX_TOKEN] = plexEnc
@@ -176,7 +189,7 @@ object SettingsStore {
         serverName: String = "",
     ) {
         val enc = withContext(Dispatchers.IO) { SecretBox.encrypt(token) }
-        context.dataStore.edit { prefs ->
+        edit(context) { prefs ->
             prefs[JELLYFIN_URL] = url.trimUrl()
             prefs[JELLYFIN_USER] = user.trim()
             prefs[JELLYFIN_TOKEN] = enc
@@ -190,7 +203,7 @@ object SettingsStore {
 
     /** Forget the Jellyfin server (and keep LumenPlay's easy link from bringing it back). */
     suspend fun removeJellyfin(context: Context) {
-        context.dataStore.edit { prefs ->
+        edit(context) { prefs ->
             listOf(JELLYFIN_URL, JELLYFIN_USER, JELLYFIN_TOKEN, JELLYFIN_USER_ID, JELLYFIN_DEVICE_ID, JELLYFIN_SOURCE, JELLYFIN_SERVER_NAME)
                 .forEach { prefs.remove(it) }
             prefs[JELLYFIN_REMOVED] = true
@@ -209,7 +222,7 @@ object SettingsStore {
         serverName: String,
     ) {
         val enc = withContext(Dispatchers.IO) { SecretBox.encrypt(token) }
-        context.dataStore.edit { prefs ->
+        edit(context) { prefs ->
             prefs[EMBY_URL] = url.trimUrl()
             prefs[EMBY_USER] = user.trim()
             prefs[EMBY_TOKEN] = enc
@@ -223,19 +236,19 @@ object SettingsStore {
 
     /** Forget the Emby server (and keep LumenPlay's easy link from bringing it back). */
     suspend fun removeEmby(context: Context) {
-        context.dataStore.edit { prefs ->
+        edit(context) { prefs ->
             listOf(EMBY_URL, EMBY_USER, EMBY_TOKEN, EMBY_USER_ID, EMBY_DEVICE_ID, EMBY_SOURCE, EMBY_SERVER_NAME).forEach { prefs.remove(it) }
             prefs[EMBY_REMOVED] = true
         }
     }
 
     suspend fun setEmbyPaused(context: Context, paused: Boolean) {
-        context.dataStore.edit { it[EMBY_PAUSED] = paused }
+        edit(context) { it[EMBY_PAUSED] = paused }
     }
 
     /** Forget the Plex server (and keep LumenPlay's easy link from bringing it back). */
     suspend fun removePlex(context: Context) {
-        context.dataStore.edit { prefs ->
+        edit(context) { prefs ->
             listOf(PLEX_URL, PLEX_TOKEN, PLEX_SOURCE, PLEX_SERVER_NAME).forEach { prefs.remove(it) }
             prefs[PLEX_REMOVED] = true
         }
@@ -243,12 +256,12 @@ object SettingsStore {
 
     /** Switch a configured server off (kept, not used) or back on. */
     suspend fun setPaused(context: Context, plex: Boolean, paused: Boolean) {
-        context.dataStore.edit { it[if (plex) PLEX_PAUSED else JELLYFIN_PAUSED] = paused }
+        edit(context) { it[if (plex) PLEX_PAUSED else JELLYFIN_PAUSED] = paused }
     }
 
     /** An explicit "Sync with LumenPlay" undoes earlier removals. */
     suspend fun clearRemoved(context: Context) {
-        context.dataStore.edit { prefs -> prefs.remove(PLEX_REMOVED); prefs.remove(JELLYFIN_REMOVED); prefs.remove(EMBY_REMOVED) }
+        edit(context) { prefs -> prefs.remove(PLEX_REMOVED); prefs.remove(JELLYFIN_REMOVED); prefs.remove(EMBY_REMOVED) }
     }
 
     suspend fun savePlex(
@@ -259,7 +272,7 @@ object SettingsStore {
         serverName: String = "",
     ) {
         val enc = withContext(Dispatchers.IO) { SecretBox.encrypt(token.trim()) }
-        context.dataStore.edit { prefs ->
+        edit(context) { prefs ->
             prefs[PLEX_URL] = url.trimUrl()
             prefs[PLEX_TOKEN] = enc
             prefs[PLEX_SOURCE] = source

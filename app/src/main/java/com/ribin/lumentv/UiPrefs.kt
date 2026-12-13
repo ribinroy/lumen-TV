@@ -66,11 +66,48 @@ object UiPrefs {
         name = "lumen_ui_prefs",
         // a file that can't be parsed (e.g. zero-filled by a reboot mid-write) is replaced by empty
         // prefs instead of crashing every start; without this one bad file is a permanent crash loop
+        // ... and restored from its backup copy (PrefsBackup) rather than reset, so a bad file
+        // no longer loses the hidden apps, the dock order and the other settings
         corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
-            android.util.Log.e("LumenTV", "lumen_ui_prefs was corrupt and has been reset", it)
+            PrefsBackup.restore(UI_PREFS_NAME, it)
+        },
+    )
+
+    /**
+     * Values rewritten by the app itself (weather cache every 30 min, last location, last update
+     * check) live in their own file, so the settings file above is written only when the user
+     * changes something: a write cut short by a power cut can then only cost a cache.
+     */
+    private val Context.uiCacheDataStore by preferencesDataStore(
+        name = "lumen_ui_cache",
+        corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+            android.util.Log.w("LumenTV", "lumen_ui_cache was unreadable; cleared", it)
             androidx.datastore.preferences.core.emptyPreferences()
         },
     )
+
+    private const val UI_PREFS_NAME = "lumen_ui_prefs"
+
+    /** Every settings change goes through here: saved, then mirrored to the backup. */
+    private suspend fun edit(context: Context, block: suspend (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        val saved = context.uiPrefsDataStore.edit(block)
+        PrefsBackup.write(context, UI_PREFS_NAME, saved)
+    }
+
+    /** First start of a version with backups: copy the current settings once. */
+    suspend fun ensureBackup(context: Context) {
+        if (!PrefsBackup.exists(context, UI_PREFS_NAME)) PrefsBackup.write(context, UI_PREFS_NAME, context.uiPrefsDataStore.data.first())
+    }
+
+    /** A cache value, falling back to where versions before 0.7.4 kept it (the settings file). */
+    private suspend fun <T> cached(context: Context, key: androidx.datastore.preferences.core.Preferences.Key<T>): T? =
+        context.uiCacheDataStore.data.first()[key] ?: context.uiPrefsDataStore.data.first()[key]
+
+    private suspend fun <T> setCached(context: Context, key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) {
+        context.uiCacheDataStore.edit { it[key] = value }
+        // moved out of the settings file: drop the old copy there (one settings write, once)
+        if (context.uiPrefsDataStore.data.first()[key] != null) edit(context) { it.remove(key) }
+    }
 
     private val SHOW_CLOCK = booleanPreferencesKey("show_clock")
     private val SHOW_WEATHER = booleanPreferencesKey("show_weather")
@@ -117,92 +154,92 @@ object UiPrefs {
     suspend fun read(context: Context): UiSettings = uiSettingsFlow(context).first()
 
     suspend fun setShowClock(context: Context, value: Boolean) {
-        context.uiPrefsDataStore.edit { it[SHOW_CLOCK] = value }
+        edit(context) { it[SHOW_CLOCK] = value }
     }
 
     suspend fun setShowWeather(context: Context, value: Boolean) {
-        context.uiPrefsDataStore.edit { it[SHOW_WEATHER] = value }
+        edit(context) { it[SHOW_WEATHER] = value }
     }
 
     suspend fun setWeatherEffects(context: Context, value: Boolean) {
-        context.uiPrefsDataStore.edit { it[WEATHER_EFFECTS] = value }
+        edit(context) { it[WEATHER_EFFECTS] = value }
     }
 
     suspend fun setTempUnit(context: Context, value: String) {
-        context.uiPrefsDataStore.edit { it[TEMP_UNIT] = value }
+        edit(context) { it[TEMP_UNIT] = value }
     }
 
     suspend fun setNavSound(context: Context, value: Boolean) {
-        context.uiPrefsDataStore.edit { it[NAV_SOUND] = value }
+        edit(context) { it[NAV_SOUND] = value }
     }
 
     suspend fun setShowNew(context: Context, value: Boolean) {
-        context.uiPrefsDataStore.edit { it[SHOW_NEW] = value }
+        edit(context) { it[SHOW_NEW] = value }
     }
 
     suspend fun setOpenIn(context: Context, value: String) {
-        context.uiPrefsDataStore.edit { it[OPEN_IN] = value }
+        edit(context) { it[OPEN_IN] = value }
     }
 
     suspend fun setNavSoundLevel(context: Context, value: String) {
-        context.uiPrefsDataStore.edit { it[NAV_SOUND_LEVEL] = value }
+        edit(context) { it[NAV_SOUND_LEVEL] = value }
     }
 
     /** Last successfully detected location for weather ("lat,lon"), or null. */
     suspend fun lastGeo(context: Context): Pair<Double, Double>? =
-        context.uiPrefsDataStore.data.first()[LAST_GEO]?.split(',')?.let { p ->
+        cached(context, LAST_GEO)?.split(',')?.let { p ->
             val lat = p.getOrNull(0)?.toDoubleOrNull(); val lon = p.getOrNull(1)?.toDoubleOrNull()
             if (lat != null && lon != null) lat to lon else null
         }
 
     suspend fun setLastGeo(context: Context, geo: Pair<Double, Double>) {
-        context.uiPrefsDataStore.edit { it[LAST_GEO] = "${geo.first},${geo.second}" }
+        setCached(context, LAST_GEO, "${geo.first},${geo.second}")
     }
 
     /** Last successful weather result (JSON, see WeatherClient), or null. */
     suspend fun weatherCache(context: Context): String? =
-        context.uiPrefsDataStore.data.first()[WEATHER_CACHE]
+        cached(context, WEATHER_CACHE)
 
     suspend fun setWeatherCache(context: Context, json: String) {
-        context.uiPrefsDataStore.edit { it[WEATHER_CACHE] = json }
+        setCached(context, WEATHER_CACHE, json)
     }
 
     /** When the updater last checked GitHub (epoch ms); 0 = never. */
     suspend fun lastUpdateCheck(context: Context): Long =
-        context.uiPrefsDataStore.data.first()[LAST_UPDATE_CHECK] ?: 0L
+        cached(context, LAST_UPDATE_CHECK) ?: 0L
 
     suspend fun setLastUpdateCheck(context: Context, value: Long) {
-        context.uiPrefsDataStore.edit { it[LAST_UPDATE_CHECK] = value }
+        setCached(context, LAST_UPDATE_CHECK, value)
     }
 
     /** Locally hide a Watch Next row (it belongs to another app, so we can't delete it). */
     suspend fun hideWatchNext(context: Context, key: String) {
-        context.uiPrefsDataStore.edit { prefs ->
+        edit(context) { prefs ->
             prefs[HIDDEN_WATCH_NEXT] = (prefs[HIDDEN_WATCH_NEXT] ?: emptySet()) + key
         }
     }
 
     suspend fun setHiddenApps(context: Context, hidden: Set<String>) {
-        context.uiPrefsDataStore.edit { it[HIDDEN_APPS] = hidden }
+        edit(context) { it[HIDDEN_APPS] = hidden }
     }
 
     /** Toggle membership of [pkg] in the hidden-apps set. */
     suspend fun toggleHidden(context: Context, pkg: String) {
-        context.uiPrefsDataStore.edit { prefs ->
+        edit(context) { prefs ->
             val current = prefs[HIDDEN_APPS] ?: emptySet()
             prefs[HIDDEN_APPS] = if (pkg in current) current - pkg else current + pkg
         }
     }
 
     suspend fun setAppOrder(context: Context, order: List<String>) {
-        context.uiPrefsDataStore.edit { prefs ->
+        edit(context) { prefs ->
             prefs[APP_ORDER] = order.filter { it.isNotBlank() }.joinToString("\n")
         }
     }
 
     /** Move [pkg] one slot earlier (up) or later (down) within the saved order. */
     suspend fun moveApp(context: Context, pkg: String, up: Boolean) {
-        context.uiPrefsDataStore.edit { prefs ->
+        edit(context) { prefs ->
             val order = (prefs[APP_ORDER]
                 ?.split("\n")
                 ?.filter { it.isNotBlank() }
@@ -217,15 +254,15 @@ object UiPrefs {
     }
 
     suspend fun setShowNowPlaying(context: Context, value: Boolean) {
-        context.uiPrefsDataStore.edit { it[SHOW_NOW_PLAYING] = value }
+        edit(context) { it[SHOW_NOW_PLAYING] = value }
     }
 
     suspend fun setShowNotifications(context: Context, value: Boolean) {
-        context.uiPrefsDataStore.edit { it[SHOW_NOTIFICATIONS] = value }
+        edit(context) { it[SHOW_NOTIFICATIONS] = value }
     }
 
     suspend fun setStartupApp(context: Context, pkg: String) {
-        context.uiPrefsDataStore.edit { it[STARTUP_APP] = pkg }
+        edit(context) { it[STARTUP_APP] = pkg }
     }
 
     /** Settings.Global.BOOT_COUNT of the boot whose startup app was already handled; -1 = none yet. */
@@ -233,7 +270,7 @@ object UiPrefs {
         context.uiPrefsDataStore.data.first()[LAST_BOOT_COUNT] ?: -1
 
     suspend fun setLastBootCount(context: Context, value: Int) {
-        context.uiPrefsDataStore.edit { it[LAST_BOOT_COUNT] = value }
+        edit(context) { it[LAST_BOOT_COUNT] = value }
     }
 }
 
