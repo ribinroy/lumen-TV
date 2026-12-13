@@ -20,3 +20,12 @@ updates:
         patterns: ["androidx.*"]
       kotlin:
         patterns: ["org.jetbrains.kotlin*", "org.jetbrains.kotlinx*"]
+    ignore:
+      # CodeQL (codeql.yml) can't analyse Kotlin 2.4.30+ yet: the compiler plugins stay below
+      # until it can (then drop this). kotlinx libraries are not affected.
+      - dependency-name: "org.jetbrains.kotlin.android"
+        versions: [">= 2.4.30"]
+      - dependency-name: "org.jetbrains.kotlin.plugin.compose"
+        versions: [">= 2.4.30"]
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions: [">= 2.4.30"]
