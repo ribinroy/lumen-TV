@@ -9,6 +9,8 @@ buildscript {
             classpath("org.bouncycastle:bcpkix-jdk18on:1.87") { because("same version as bcprov") }
             classpath("org.bouncycastle:bcutil-jdk18on:1.87") { because("same version as bcprov") }
             classpath("com.google.guava:guava:33.8.0-jre") { because("advisory fixed in 33.7.2") }
+            classpath("org.bitbucket.b_c:jose4j:0.9.7") { because("advisory fixed in 0.9.6") }
+            classpath("org.jdom:jdom2:2.0.6.1") { because("advisory fixed in 2.0.6.1") }
         }
     }
 }

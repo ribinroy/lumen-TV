@@ -167,3 +167,18 @@ dependencies {
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
+
+// The lint tool runs on its own classpath (androidLintTool), not the build script's, so the
+// root build.gradle.kts floor doesn't reach it. Same floor here; lint never ships in the APK.
+dependencies {
+    constraints {
+        listOf(
+            "org.bouncycastle:bcprov-jdk18on:1.87",
+            "org.bouncycastle:bcpkix-jdk18on:1.87",
+            "org.bouncycastle:bcutil-jdk18on:1.87",
+            "com.google.guava:guava:33.8.0-jre",
+            "org.apache.httpcomponents:httpclient:4.5.14",
+            "org.apache.commons:commons-lang3:3.22.0",
+        ).forEach { add("androidLintTool", it) { because("security advisories in older versions") } }
+    }
+}
