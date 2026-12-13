@@ -132,8 +132,9 @@ on the updater reads this repo.
 
 ## What CI does
 
-**Pull requests** (`.github/workflows/ci.yml`): unit tests, `lintDebug` and a debug build on
-every PR into `main`, using `main`'s Gradle cache.
+**Pull requests and `main`** (`.github/workflows/ci.yml`): unit tests, `lintDebug` and a debug
+build on every PR into `main` and on every push to `main` that changes code (version-bump and
+docs-only pushes skip it).
 
 **Releases** (`.github/workflows/release.yml`), on a pushed `v*` tag:
 
