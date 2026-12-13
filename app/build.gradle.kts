@@ -136,20 +136,20 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.09.03")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
     // Installs the Compose/AndroidX baseline profiles on first run so ART AOT-compiles
     // the hot startup paths (needs a non-debuggable build to take effect).
-    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
-    implementation("androidx.palette:palette-ktx:1.0.0")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.palette:palette-ktx:1.1.0")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // JsonElement tree API only (HomeLink / LinkModel): no @Serializable classes, so no plugin
