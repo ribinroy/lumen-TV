@@ -12,7 +12,18 @@ class LumenApp : Application(), ImageLoaderFactory {
     /** Before content providers and any activity: the crash recorder / crash-loop guard. */
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
+        PrefsBackup.init(this) // before anything can open a settings store
         CrashGuard.install(this)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // existing installs have no settings backup yet: take one from the current files
+        Thread({
+            runCatching {
+                kotlinx.coroutines.runBlocking { UiPrefs.ensureBackup(this@LumenApp); SettingsStore.ensureBackup(this@LumenApp) }
+            }
+        }, "prefs-backup").start()
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

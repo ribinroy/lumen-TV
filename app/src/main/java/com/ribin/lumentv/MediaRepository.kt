@@ -114,8 +114,13 @@ object MediaRepository {
             (!config.plexActive() || config.plexState() == LocalServer.LINKED) &&
             (!config.jellyfinActive() || config.jellyfinState() == LocalServer.LINKED) &&
             (!config.embyActive() || config.embyState() == LocalServer.LINKED)
+        // An EMPTY Home from LumenPlay isn't trusted: it answers with empty rows when its own load
+        // failed (e.g. asked right after boot, before Wi-Fi) or before it has loaded at all, and
+        // that kept Home on "Can't reach your library" while the servers were fine. Then we ask
+        // the servers ourselves, as when LumenPlay is missing.
         val linked = if (allFromLumenPlay && LumenPlayLink.isAvailable(context)) {
             HomeLinkCodec.decode(LumenPlayLink.home(context), access)
+                ?.takeIf { it.continueWatching.isNotEmpty() || it.recentlyAdded.isNotEmpty() }
         } else null
         android.util.Log.i("MediaRepository", if (linked != null) "home from LumenPlay: continue=${linked.continueWatching.size} recent=${linked.recentlyAdded.size}" else "home from servers (LumenPlay link not used: allFromLumenPlay=$allFromLumenPlay)")
 

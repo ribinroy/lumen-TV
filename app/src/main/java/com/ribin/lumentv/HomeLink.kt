@@ -56,6 +56,9 @@ internal object HomeLinkCodec {
         val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
         if ((root["v"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() != HomeLinkContract.VERSION) return null
         fun row(key: String) = (root[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let { o -> card(o, servers) } }
+        // what came over vs what was kept: a server LumenTV doesn't have active drops its cards
+        android.util.Log.i("HomeLink", "LumenPlay sent continue=${(root["continue"] as? JsonArray)?.size ?: 0} " +
+            "recent=${(root["recent"] as? JsonArray)?.size ?: 0}; servers here=${servers.keys}")
         return LinkedHome(
             continueWatching = row("continue"),
             recentlyAdded = row("recent"),
