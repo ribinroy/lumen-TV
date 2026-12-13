@@ -153,7 +153,7 @@ dependencies {
     implementation("androidx.palette:palette-ktx:1.1.0")
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // JsonElement tree API only (HomeLink / LinkModel): no @Serializable classes, so no plugin
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
