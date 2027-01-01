@@ -141,7 +141,7 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.activity:activity-compose:1.9.2")
     // Installs the Compose/AndroidX baseline profiles on first run so ART AOT-compiles
     // the hot startup paths (needs a non-debuggable build to take effect).
