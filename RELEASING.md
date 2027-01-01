@@ -25,8 +25,9 @@ Optional: also set `version.properties` to the same version (e.g. `0.4.2` / `402
 builds report it — CI doesn't need it.
 
 The release appears at `https://github.com/ribinroy/lumen-TV/releases` with the APK,
-`lumentv-<version>.apk`, and its checksum, `lumentv-<version>.apk.sha256`. Installed LumenTV builds see it within a day (or right
-away via Settings → About → Check for updates).
+`lumentv-<version>.apk`, and its checksum, `lumentv-<version>.apk.sha256`. Installed LumenTV builds see it
+shortly after their next start, or within about 6 hours (right away via Settings → About →
+Check for updates). The tag must start with `v`: a tag like `0.7.6` builds no APK.
 
 ---
 

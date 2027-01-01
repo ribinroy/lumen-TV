@@ -118,7 +118,7 @@ object UiPrefs {
     private val NAV_SOUND = booleanPreferencesKey("nav_sound")
     private val NAV_SOUND_LEVEL = stringPreferencesKey("nav_sound_level")
     private val HIDDEN_WATCH_NEXT = stringSetPreferencesKey("hidden_watch_next")
-    private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
+    private val SNOOZED_UPDATE = stringPreferencesKey("snoozed_update")
     private val LAST_GEO = stringPreferencesKey("last_geo")
     private val LAST_GEO_AT = longPreferencesKey("last_geo_at")
     private val WEATHER_CACHE = stringPreferencesKey("weather_cache")
@@ -210,12 +210,11 @@ object UiPrefs {
         setCached(context, WEATHER_CACHE, json)
     }
 
-    /** When the updater last checked GitHub (epoch ms); 0 = never. */
-    suspend fun lastUpdateCheck(context: Context): Long =
-        cached(context, LAST_UPDATE_CHECK) ?: 0L
+    /** The version whose update prompt was answered with "Later"; it isn't shown for it again. */
+    suspend fun snoozedUpdate(context: Context): String? = cached(context, SNOOZED_UPDATE)
 
-    suspend fun setLastUpdateCheck(context: Context, value: Long) {
-        setCached(context, LAST_UPDATE_CHECK, value)
+    suspend fun setSnoozedUpdate(context: Context, version: String) {
+        setCached(context, SNOOZED_UPDATE, version)
     }
 
     /** Locally hide a Watch Next row (it belongs to another app, so we can't delete it). */
