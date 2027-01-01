@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,7 @@ import java.util.concurrent.TimeUnit
  */
 object Updater {
     private const val TAG = "Updater"
-    private const val DAY_MS = 24 * 60 * 60 * 1000L
+    private const val AUTO_CHECK_MS = 6 * 60 * 60 * 1000L
     private const val ACTION_INSTALL_RESULT = "com.ribin.lumentv.UPDATE_INSTALL_RESULT"
 
     data class Release(val versionName: String, val apkUrl: String, val sizeBytes: Long)
@@ -58,10 +59,15 @@ object Updater {
         Http.client.newBuilder().readTimeout(60, TimeUnit.SECONDS).callTimeout(10, TimeUnit.MINUTES).build()
     }
 
-    /** Background check: at most once a day, silent on any failure. */
+    /**
+     * When GitHub last answered (elapsedRealtime); 0 = not in this process. Kept in memory, like
+     * [state]: a saved time would outlive the result, hiding a found update after a restart.
+     */
+    @Volatile private var checkedAt = 0L
+
+    /** Background check: once per app start, then every 6 h; silent on any failure. */
     suspend fun autoCheck(context: Context) {
-        val now = System.currentTimeMillis()
-        if (now - UiPrefs.lastUpdateCheck(context) < DAY_MS) return
+        if (checkedAt != 0L && SystemClock.elapsedRealtime() - checkedAt < AUTO_CHECK_MS) return
         check(context, userInitiated = false)
     }
 
@@ -71,8 +77,13 @@ object Updater {
         if (busy is State.Downloading || busy is State.Installing) return
         if (userInitiated) _state.value = State.Checking
         val release = withContext(Dispatchers.IO) { runCatching { fetchLatest() }.onFailure { Log.i(TAG, "check failed: $it") } }
-        // only a check that got an answer counts: offline at boot must not block checks for a day
-        if (release.isSuccess) UiPrefs.setLastUpdateCheck(context, System.currentTimeMillis())
+        // only a check that got an answer counts: offline at boot must not block the next one
+        if (release.isSuccess) checkedAt = SystemClock.elapsedRealtime()
+        // an install started while GitHub was answering: leave its progress alone
+        val now = _state.value
+        if (now is State.Downloading || now is State.Installing) return
+        // a silent check that failed says nothing new: keep an update found earlier
+        if (release.isFailure && !userInitiated) return
         _state.value = release.fold(
             onSuccess = { r ->
                 when {
@@ -80,7 +91,7 @@ object Updater {
                     else -> State.UpToDate
                 }
             },
-            onFailure = { if (userInitiated) State.Failed("Couldn't check for updates") else State.Idle },
+            onFailure = { State.Failed("Couldn't check for updates") },
         )
     }
 

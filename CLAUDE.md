@@ -17,6 +17,7 @@ Plex/Jellyfin, and a bottom app dock.
 - **0.7.3 adds:** Jellyfin / Emby card images carry the server's image tag in the URL (`&tag=`), so a picture changed on the server replaces the cached one.
 - **0.7.4 adds:** settings survive an unreadable file: both DataStores mirror every change to a backup (`PrefsBackup.kt`, AtomicFile) and restore from it instead of resetting; weather cache / last geo / last update check moved to `lumen_ui_cache` so `lumen_ui_prefs` is only written on user changes; an empty Home from LumenPlay falls back to fetching the servers directly (`HomeLink` logs what LumenPlay sent).
 - **0.7.5 adds:** codebase review fixes: CI (Gradle cache, concurrency, PR checks `ci.yml`: tests + lint + debug build, CodeQL, dependency graph, Dependabot; SHA-256 next to the release APK); data (LumenPlay hide keys from real progress, LumenPlay call back-off, serialized settings backup, partial failures mark a load failed, no tokens in `MediaCache`, updater fixes, weather uses saved location); UI (focus fixes, load generations, cached gradients / shared shimmer clock, ambient colour read in draw). Lint passes (RestrictedApi on `dispatchKeyEvent` suppressed as a false positive).
+- **Unreleased:** update prompt on Home (`UpdatePrompt.kt`, bottom-right: Install now / Later); checks 8 s after every start, then every 6 h, instead of once a day. Later is remembered per version; the chip under the clock stays. Release tags must start with `v`, or no APK is built and the updater sees nothing.
 - **Not yet:** higher-res app icon; real-remote verification of long-press dock edit mode; Palette color extracted from network posters.
 - Debug buildType is **non-debuggable** (faster cold start via AOT/profiles; same debug key, so `install -r` still upgrades in place). Flip `isDebuggable` back temporarily to attach a debugger. Startup markers: `adb logcat -s LumenStartup`.
 - Release: R8 minify + shrinkResources (~3 MB). Signing from env (CI) or untracked `app/keystore/signing.properties`. CI publishes `lumentv-<ver>.apk` as a Release in this public repo `ribinroy/lumen-TV`; the in-app updater (Settings → About) reads `lumen-TV`. A debug-signed stick can't take release-signed updates in place.
@@ -39,6 +40,7 @@ To verify on the stick (built and installed, not exercised):
 - [ ] Home sleep chip (moon left of the clock, only with Power controls on): cycle, hold-to-cancel and focus path work over adb key events (Power controls enabled on the stick 2026-12-04); not yet tried with the physical remote, and no timer has been left to run out from Home.
 - [ ] Long-press app menu, Wi-Fi list scrolling and Quick controls with the physical remote (only adb key events so far).
 - [ ] Bluetooth row showed the remote "B18F" as "Not connected": asleep, or is the LE connection check wrong on API 30?
+- [ ] Update prompt: appears after a start with a newer release out, OK downloads and installs, Later / Back close it and focus returns to the cards.
 - [ ] Release (R8) build on a device; only the debug build has run on the stick.
 
 Known rough edges:

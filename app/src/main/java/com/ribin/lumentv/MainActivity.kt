@@ -511,10 +511,11 @@ private fun Dashboard() {
     // only pull focus to it if the user was there — never yank them off the dock.)
     var railFocused by remember { mutableStateOf(true) }
     var initialFocusDone by remember { mutableStateOf(false) }
+    var updatePrompt by remember { mutableStateOf<String?>(null) } // version on offer, while the prompt is open
     // While the user is in the rail, follow it both ways: posters -> empty page (the last card
     // went: its button holds firstPoster) and empty page -> posters.
     LaunchedEffect(media.isEmpty(), contentShown) {
-        if (contentShown && (!initialFocusDone || railFocused)) {
+        if (contentShown && updatePrompt == null && (!initialFocusDone || railFocused)) {
             if (runCatching { firstPoster.requestFocus() }.isSuccess && media.isNotEmpty()) initialFocusDone = true
         }
     }
@@ -534,9 +535,15 @@ private fun Dashboard() {
     // As a HOME launcher, Back should never exit; in edit mode it just leaves edit mode.
     BackHandler(enabled = true) { if (editMode) editMode = false }
 
-    // In-app updater: one quiet check a day, well after startup; never blocks anything.
+    // In-app updater: a quiet check shortly after each start (and when the network comes back,
+    // if it hasn't succeeded yet), then every few hours while Home is in front.
     val update by Updater.state.collectAsState()
-    LaunchedEffect(Unit) { delay(20_000); Updater.autoCheck(ctx) }
+    LaunchedEffect(lifecycleOwner, onlineEpoch) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(8_000) // let startup finish first
+            while (true) { Updater.autoCheck(ctx); delay(UPDATE_POLL_MS) }
+        }
+    }
 
     // long-press a Continue Watching card -> options menu
     var menuItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -589,10 +596,34 @@ private fun Dashboard() {
     // Home pressed while Home is already in front: overlays close, and focusing the first card
     // also scrolls the page back to its very top (MasonryGrid's bring-into-view rule)
     HomeResetEffect {
-        editMode = false; menuItem = null; appMenu.dismiss()
+        editMode = false; menuItem = null; appMenu.dismiss(); updatePrompt = null
         HomeStatusUi.panelOpen = false // the notifications panel too (focus goes to the first card below)
         delay(30)
         runCatching { firstPoster.requestFocus() }
+    }
+    // New version found -> offer it once in the corner. It takes focus, so it waits until nothing
+    // else is open and the remote has been still for a moment. "Later" is remembered per version;
+    // the chip under the clock stays as the way back.
+    val offered = (update as? Updater.State.Available)?.release?.versionName
+    var promptedFor by remember { mutableStateOf<String?>(null) } // shown since start, however it was closed
+    val promptBlocked = showIntro || editMode || menuItem != null || appMenu.app != null ||
+        HomeStatusUi.panelOpen || restoreAfterRefresh
+    LaunchedEffect(offered, promptBlocked) {
+        if (offered == null || promptBlocked || offered == promptedFor) return@LaunchedEffect
+        if (UiPrefs.snoozedUpdate(ctx) == offered) return@LaunchedEffect
+        while (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            android.os.SystemClock.uptimeMillis() - NavInput.lastUserMoveAt < PROMPT_IDLE_MS
+        ) delay(500)
+        promptedFor = offered
+        updatePrompt = offered
+    }
+    val closePrompt = {
+        updatePrompt = null
+        scope.launch {
+            delay(30)
+            if (runCatching { cardFocus.requestFocus() }.isFailure) runCatching { firstPoster.requestFocus() }
+        }
+        Unit
     }
     BootLaunchEffect() // optional "open at startup" app, once per boot
     ShimmerClockDriver() // one clock for every poster loading shimmer (AmbientClock.kt)
@@ -713,6 +744,24 @@ private fun Dashboard() {
         HomeStatus(ui, belowChip = showUpdate, cardFocus, firstPoster, onFocused = { railFocused = false; navSound() })
         menuItem?.let { CardMenu(it, onAction = onMenuAction, onDismiss = closeMenu) }
         AppMenu(appMenu)
+        updatePrompt?.let { version ->
+            UpdatePrompt(
+                version,
+                onFocused = { railFocused = false; navSound() },
+                onInstall = {
+                    closePrompt() // progress and errors show in the chip under the clock
+                    scope.launch {
+                        Updater.primaryAction(ctx)
+                        // not allowed to install yet: go straight to the system switch
+                        if (Updater.state.value is Updater.State.NeedsPermission) Updater.primaryAction(ctx)
+                    }
+                },
+                onLater = {
+                    closePrompt()
+                    scope.launch { UiPrefs.setSnoozedUpdate(ctx, version) }
+                },
+            )
+        }
         } // cached foreground layer
       }
       if (showIntro) LogoIntro(
@@ -770,6 +819,7 @@ private fun BoxScope.LogoIntro(onRisen: () -> Unit, onDone: () -> Unit) {
 }
 
 private const val INTRO_MS = 1000
+private const val UPDATE_POLL_MS = 30 * 60 * 1000L // Updater.autoCheck decides if one is due
 private val PLACEHOLDER_GREY = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
     androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) },
 )
